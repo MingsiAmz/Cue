@@ -1,21 +1,26 @@
 package com.mingsiamz.cue
 
-import android.app.Activity
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.Service
+import android.app.*
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.ImageFormat
+import android.graphics.Point
+import android.hardware.display.DisplayManager
+import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
+import android.view.WindowManager
 
 class CaptureService : Service() {
 
     private var mediaProjection: MediaProjection? = null
+    private var imageReader: ImageReader? = null
+    private var virtualDisplay: android.hardware.display.VirtualDisplay? = null
+    private val TAG = "CaptureService"
 
     companion object {
         const val EXTRA_RESULT_CODE = "result_code"
@@ -55,10 +60,41 @@ class CaptureService : Service() {
         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         mediaProjection = manager.getMediaProjection(resultCode, resultData)
 
+        val winManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val display = android.util.DisplayMetrics()
+        val point = Point()
+        winManager.defaultDisplay.getMetrics(display)
+        val width = point.x
+        val height = point.y
+        val dpi = display.densityDpi
+
+        imageReader = ImageReader.newInstance(width, height, ImageFormat.FLEX_RGBA_8888, 2)
+        imageReader?.setOnImageAvailableListener({reader -> 
+            reader.acquireLatestImage()?.use {img -> 
+                Log.d(TAG, "Frame captured: ${img.width}x${img.height}, format=${img.format}")
+            }
+        }, null)
+
+        virtualDisplay = mediaProjection?.createVirtualDisplay(
+            "CueDisplay",
+            width, 
+            height,
+            dpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            imageReader!!.surface,
+            null,
+            null
+        )
+
         return START_STICKY
     }
 
     override fun onDestroy() {
+        virtualDisplay?.release()
+        virtualDisplay = null
+        imageReader?.setOnImageAvailableListener(null, null)
+        imageReader?.close()
+        imageReader = null
         mediaProjection?.stop()
         mediaProjection = null
         super.onDestroy()
