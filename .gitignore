@@ -1,0 +1,27 @@
+# Gradle
+.gradle/
+build/
+*/build/
+
+# Android
+local.properties
+captures/
+*.apk
+*.aab
+*.apollo
+
+# IDE (Android Studio / IntelliJ)
+.idea/
+*.iml
+*.hprof
+
+# Kotlin
+kotlin/
+
+# 签名/密钥（以后打包会用到，防泄露）
+*.jks
+*.keystore
+
+# OS
+.DS_Store
+Thumbs.db
