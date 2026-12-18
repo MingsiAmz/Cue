@@ -14,7 +14,6 @@
         android:textStyle="bold"
         android:layout_marginBottom="24dp" />
 
-    <!-- 权限状态区域 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -50,7 +49,6 @@
             android:textSize="14sp" />
     </LinearLayout>
 
-    <!-- 主按钮 -->
     <Button
         android:id="@+id/btnStart"
         android:layout_width="match_parent"
@@ -65,7 +63,6 @@
         android:text="停止捕获"
         android:layout_marginBottom="16dp" />
 
-    <!-- 去设置按钮 -->
     <Button
         android:id="@+id/btnGoOverlaySettings"
         android:layout_width="match_parent"
