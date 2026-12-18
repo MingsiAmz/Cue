@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.wonderfultools.cue"
+    namespace = "com.mingsiamz.cue"
     compileSdk = 34
 
     defaultConfig {

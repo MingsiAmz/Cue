@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:gravity="center_horizontal"
+    android:padding="16dp">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/app_name"
+        android:textSize="24sp"
+        android:textStyle="bold"
+        android:layout_marginBottom="24dp" />
+
+    <!-- 权限状态区域 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:layout_marginBottom="24dp">
+
+        <TextView
+            android:id="@+id/tvOverlayStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="检查中..."
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/tvAccessibilityStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="检查中..."
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/tvNotificationStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="检查中..."
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/tvBatteryStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="检查中..."
+            android:textSize="14sp" />
+    </LinearLayout>
+
+    <!-- 主按钮 -->
+    <Button
+        android:id="@+id/btnStart"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="开始捕获"
+        android:layout_marginBottom="8dp" />
+
+    <Button
+        android:id="@+id/btnStop"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="停止捕获"
+        android:layout_marginBottom="16dp" />
+
+    <!-- 去设置按钮 -->
+    <Button
+        android:id="@+id/btnGoOverlaySettings"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="去开启悬浮窗权限"
+        android:layout_marginBottom="8dp" />
+
+    <Button
+        android:id="@+id/btnGoAccessibilitySettings"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="去开启无障碍服务"
+        android:layout_marginBottom="8dp" />
+
+    <Button
+        android:id="@+id/btnGoNotificationSettings"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="去开启通知权限"
+        android:layout_marginBottom="8dp" />
+
+    <Button
+        android:id="@+id/btnGoBatterySettings"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="去加入电池白名单" />
+
+</LinearLayout>
