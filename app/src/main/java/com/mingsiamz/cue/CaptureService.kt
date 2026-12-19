@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.ImageFormat
-import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.media.ImageReader
 import android.media.projection.MediaProjection
@@ -29,6 +28,7 @@ class CaptureService : Service() {
         private const val NOTIFICATION_ID = 1
     }
 
+    // create capture service
     override fun onCreate() {
         super.onCreate()
         val manager = getSystemService(NotificationManager::class.java)
@@ -37,6 +37,7 @@ class CaptureService : Service() {
         )
     }
 
+    // capture service start for logic
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -62,10 +63,9 @@ class CaptureService : Service() {
 
         val winManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val display = android.util.DisplayMetrics()
-        val point = Point()
         winManager.defaultDisplay.getMetrics(display)
-        val width = point.x
-        val height = point.y
+        val width = display.widthPixels
+        val height = display.heightPixels
         val dpi = display.densityDpi
 
         imageReader = ImageReader.newInstance(width, height, ImageFormat.FLEX_RGBA_8888, 2)
@@ -89,6 +89,7 @@ class CaptureService : Service() {
         return START_STICKY
     }
 
+    // when stop the service destroy resource
     override fun onDestroy() {
         virtualDisplay?.release()
         virtualDisplay = null
@@ -104,8 +105,10 @@ class CaptureService : Service() {
         return null
     }
 
+    // build the front notification service
     private fun buildNotification(): Notification {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        // when the version matches create throush manager this channel
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
@@ -118,7 +121,7 @@ class CaptureService : Service() {
             .setContentTitle("Cue running")
             .setContentText("capture window")
             .setSmallIcon(android.R.drawable.ic_menu_view)
-            .setOngoing(true)
+            .setOngoing(true) // no delete
             .build()
     }
 }
