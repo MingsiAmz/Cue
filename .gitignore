@@ -62,6 +62,7 @@ Desktop.ini
 # 本地笔记、测试产物和素材（不纳入 Git）
 Cue开发设计文档.md
 GLOSSARY.md
+SPEC.md
 install-debug.bat
 NOTES.md
 TEST.md
