@@ -18,11 +18,9 @@ import android.os.PowerManager
 import android.content.Context
 import androidx.core.view.isVisible
 import android.util.Log
-import com.mingsiamz.cue.config.ConfigRepository
 
 class PermissionBottomSheet : BottomSheetDialogFragment() {
 
-    private lateinit var configRepository: ConfigRepository
     private var viewRoot: View? = null
 
     override fun onCreateView(
@@ -31,7 +29,6 @@ class PermissionBottomSheet : BottomSheetDialogFragment() {
         savedInstanceState: Bundle?
     ): View? {
         viewRoot = inflater.inflate(R.layout.bottom_sheet_permissions, container, false)
-        configRepository = ConfigRepository(requireContext())
         return viewRoot
     }
 

@@ -1,455 +1,490 @@
 package com.mingsiamz.cue
 
-import android.animation.ValueAnimator
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
-import android.util.Log
+import android.os.SystemClock
+import android.text.InputType
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.LinearInterpolator
+import android.widget.ArrayAdapter
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.AppCompatButton
-import androidx.appcompat.widget.AppCompatSeekBar
-import androidx.appcompat.widget.AppCompatTextView
-import androidx.localbroadcastmanager.content.LocalBroadcastManager
+import androidx.appcompat.widget.AppCompatSpinner
+import androidx.appcompat.widget.SwitchCompat
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.slider.Slider
-import com.mingsiamz.cue.config.CalibrationProfile
-import com.mingsiamz.cue.config.CalibrationProfileRepository
-import com.mingsiamz.cue.config.ConfigRepository
-import com.mingsiamz.cue.config.DetectorConfig
-import com.mingsiamz.cue.config.HSVRange
 import com.mingsiamz.cue.accessibility.ClickAccessibilityService
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import com.mingsiamz.cue.config.CalibrationProfile
+import com.mingsiamz.cue.config.DetectorConfig
+import com.mingsiamz.cue.config.TestBarConfig
+import com.mingsiamz.cue.session.CueSession
+import com.mingsiamz.cue.session.TriggerRule
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Test Bar Activity - Simulates a horizontal progress bar with a sweeping indicator.
- * 
- * Features:
- * - Horizontal bar mostly white with a colored target zone
- * - Indicator that continuously sweeps left ↔ right
- * - When indicator enters target zone, simulates a click at that position
- * - Configurable: bar length, target zone position/size, sweep speed, indicator size
- * - Integrates with CaptureService for real detection testing
+ * Visual and behavioural test strip. All edits are local drafts until the save command
+ * arrives (test bar button or floating ball). Saving merges only test bar parameters,
+ * sensitivity mode and cooldown into the active profile without touching ROI/HSV/target.
  */
 class TestBarActivity : AppCompatActivity() {
 
-    private lateinit var configRepository: ConfigRepository
-    private lateinit var profileRepository: CalibrationProfileRepository
-    
-    // UI Components
+    private var session: CueSession? = null
+
+    private var config: TestBarConfig = TestBarConfig.DEFAULT
+    private var detector: DetectorConfig = DetectorConfig.DEFAULT
+
     private var barContainer: LinearLayout? = null
     private var indicatorView: View? = null
     private var targetZoneView: View? = null
     private var barBackgroundView: View? = null
-    
-    // Animation
-    private var sweepAnimator: ValueAnimator? = null
+    private var barFrame: FrameLayout? = null
+
+    private var sweepAnimator: android.animation.ValueAnimator? = null
     private var isAnimating = false
-    
-    // Configuration
-    private var barWidth = 800 // dp, will be scaled to screen width
-    private var barHeight = 40 // dp
-    private var indicatorWidth = 8 // dp
-    private var indicatorHeight = 60 // dp (taller than bar)
-    private var sweepDurationMs = 2000L // full cycle (left→right→left)
-    private var targetZoneStartRatio = 0.3f // 0-1, start of target zone (wider default)
-    private var targetZoneEndRatio = 0.7f // 0-1, end of target zone (wider default)
-    private var targetZoneColor: Int = 0xFFFF5722.toInt() // Orange
-    private var barBackgroundColor: Int = 0xFFFFFFFF.toInt() // White
-    private var indicatorColor: Int = 0xFF2196F3.toInt() // Blue
-    
-    // State
-    private var currentIndicatorPosition = 0f // 0-1 ratio
-    private var isInTargetZone = false
+    private var currentIndicatorPosition = 0f
+    private var inTargetZone = false
     private var detectionCount = 0
-    private var lastTriggerTime = 0L
-    private var cooldownMs = 300L // Reduced from 1000ms for higher sensitivity
-    private var clickIntervalMs = 500L // 点击间隔设置
-    
-    // Sensitivity mode: 0 = edge trigger (enter only), 1 = level trigger (while in zone)
-    private var sensitivityMode = 1 // Default to level trigger for higher sensitivity
-    
-    // Listeners
-    private var detectorConfigListener: ((DetectorConfig) -> Unit)? = null
-    
-    // Integration with CaptureService
-    private var enableCaptureServiceIntegration = false
-    
-    // Broadcast receivers for floating ball commands (system broadcast for cross-process)
-    private val floatingBallReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            val action = intent?.action
-            Log.d("TestBarActivity", "Received broadcast: $action")
-            when (action) {
-                "com.mingsiamz.cue.action.TOGGLE_TEST_BAR_ANIMATION" -> {
-                    runOnUiThread {
-                        Log.d("TestBarActivity", "Toggle animation requested, isAnimating=$isAnimating")
-                        if (isAnimating) stopAnimation() else startAnimation()
-                    }
-                }
-                "com.mingsiamz.cue.action.SAVE_TEST_BAR_STATE" -> {
-                    runOnUiThread { saveCurrentStateAsProfile() }
-                }
-            }
-        }
-    }
+    private var triggerRule = TriggerRule()
+
+    private var loadedSignature: String? = null
+    private var applyingConfig = false
+    private var lastFeedback: String? = null
+    private var lastFeedbackAt = 0L
+
+    private val sessionListener: (CueSession) -> Unit = { onSessionChanged(it) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Log.d("TestBarActivity", "onCreate called")
+        CueRuntime.init(applicationContext)
+        session = CueRuntime.requireSession()
         setContentView(R.layout.activity_test_bar)
-        Log.d("TestBarActivity", "setContentView done")
-
-        configRepository = ConfigRepository(this)
-        profileRepository = CalibrationProfileRepository(this)
-
-        // Register floating ball broadcast receiver (system broadcast for cross-process)
-        val filter = IntentFilter().apply {
-            addAction("com.mingsiamz.cue.action.TOGGLE_TEST_BAR_ANIMATION")
-            addAction("com.mingsiamz.cue.action.SAVE_TEST_BAR_STATE")
-        }
-        registerReceiver(floatingBallReceiver, filter, Context.RECEIVER_EXPORTED)
-
-        setupUI()
+        instance = this
         setupControls()
-        buildBar()
-        loadConfig()
+        session?.addListener(sessionListener)
+        session?.onTestBarOpened()
+        loadFromProfile(restartAnimation = false)
     }
 
-    private fun setupUI() {
-        // Back button
-        findViewById<MaterialButton>(R.id.btn_back).setOnClickListener { finish() }
-        
-        // Profile selector
-        findViewById<MaterialButton>(R.id.btn_profile_selector).setOnClickListener { showProfileSelector() }
-        
-        // Integration toggle
-        val switchIntegration = findViewById<androidx.appcompat.widget.SwitchCompat>(R.id.switch_capture_integration)
-        switchIntegration.setOnCheckedChangeListener { _, isChecked ->
-            enableCaptureServiceIntegration = isChecked
-            updateIntegrationStatus()
-        }
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        stopAnimatorInternal()
+        session?.removeListener(sessionListener)
+        session?.setTestBarScanning(false)
+        session?.onTestBarClosed()
+        session = null
+        super.onDestroy()
     }
 
-    private fun setupControls() {
-        // Bar width slider
-        val sliderBarWidth = findViewById<Slider>(R.id.slider_bar_width)
-        val tvBarWidth = findViewById<TextView>(R.id.tv_bar_width_value)
-        sliderBarWidth.addOnChangeListener { _, value, _ ->
-            barWidth = value.toInt()
-            tvBarWidth.text = barWidth.toString()
-            rebuildBar()
+    private fun onSessionChanged(s: CueSession) {
+        updateProfileButtonText()
+        val signature = profileSignature(s.activeProfile)
+        if (signature != loadedSignature) {
+            val wasScanning = isAnimating
+            loadFromProfile(restartAnimation = wasScanning)
         }
-        
-        // Bar height slider
-        val sliderBarHeight = findViewById<Slider>(R.id.slider_bar_height)
-        val tvBarHeight = findViewById<TextView>(R.id.tv_bar_height_value)
-        sliderBarHeight.addOnChangeListener { _, value, _ ->
-            barHeight = value.toInt()
-            tvBarHeight.text = barHeight.toString()
-            rebuildBar()
-        }
-        
-        // Sweep duration slider
-        val sliderSweepDuration = findViewById<Slider>(R.id.slider_sweep_duration)
-        val tvSweepDuration = findViewById<TextView>(R.id.tv_sweep_duration_value)
-        sliderSweepDuration.addOnChangeListener { _, value, _ ->
-            sweepDurationMs = value.toLong()
-            tvSweepDuration.text = "${sweepDurationMs}ms"
-            restartAnimation()
-        }
-        
-        // Target zone start slider
-        val sliderTargetStart = findViewById<Slider>(R.id.slider_target_start)
-        sliderTargetStart.addOnChangeListener { _, value, _ ->
-            targetZoneStartRatio = value
-            updateTargetZone()
-            updateTargetZoneLabels()
-        }
-        
-        // Target zone end slider
-        val sliderTargetEnd = findViewById<Slider>(R.id.slider_target_end)
-        sliderTargetEnd.addOnChangeListener { _, value, _ ->
-            targetZoneEndRatio = value
-            updateTargetZone()
-            updateTargetZoneLabels()
-        }
-        
-        // Click interval slider
-        val sliderClickInterval = findViewById<Slider>(R.id.slider_click_interval)
-        val tvClickInterval = findViewById<TextView>(R.id.tv_click_interval_value)
-        sliderClickInterval.addOnChangeListener { _, value, _ ->
-            clickIntervalMs = value.toLong()
-            tvClickInterval.text = "${clickIntervalMs}ms"
-        }
-        
-        // Cooldown slider
-        val sliderCooldown = findViewById<Slider>(R.id.slider_cooldown)
-        val tvCooldown = findViewById<TextView>(R.id.tv_cooldown_value)
-        sliderCooldown.addOnChangeListener { _, value, _ ->
-            cooldownMs = value.toLong()
-            tvCooldown.text = "${cooldownMs}ms"
-        }
-        
-        // Sensitivity mode spinner
-        val spinnerSensitivity = findViewById<androidx.appcompat.widget.AppCompatSpinner>(R.id.spinner_sensitivity)
-        spinnerSensitivity.setSelection(sensitivityMode)
-        spinnerSensitivity.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
-                sensitivityMode = position
-                Log.d("TestBarActivity", "Sensitivity mode changed to: $sensitivityMode")
-            }
-            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
-        }
-        
-        // Target zone color picker (simplified - cycle through presets)
-        findViewById<MaterialButton>(R.id.btn_target_color).setOnClickListener { cycleTargetColor() }
-        
-        // Indicator color picker
-        findViewById<MaterialButton>(R.id.btn_indicator_color).setOnClickListener { cycleIndicatorColor() }
-        
-        // Start/Stop animation buttons
-        findViewById<MaterialButton>(R.id.btn_start_anim).setOnClickListener { startAnimation() }
-        findViewById<MaterialButton>(R.id.btn_stop_anim).setOnClickListener { stopAnimation() }
-        
-        // Simulate detection button (for testing without animation)
-        findViewById<MaterialButton>(R.id.btn_simulate_detection).setOnClickListener { simulateDetection() }
-        
-        // Reset button
-        findViewById<MaterialButton>(R.id.btn_reset).setOnClickListener { resetTest() }
-    }
-
-    private fun buildBar() {
-        barContainer = findViewById(R.id.bar_container)
-        barContainer?.removeAllViews()
-        
-        // Create bar background (white)
-        barBackgroundView = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                pxFromDp(barWidth),
-                pxFromDp(barHeight)
-            ).apply {
-                setMargins(0, 0, 0, 0)
-            }
-            setBackgroundColor(barBackgroundColor)
-        }
-        
-        // Create target zone view (colored portion)
-        targetZoneView = View(this).apply {
-            setBackgroundColor(targetZoneColor)
-        }
-        
-        // Create indicator view (vertical line that sweeps)
-        indicatorView = View(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                pxFromDp(indicatorWidth),
-                pxFromDp(indicatorHeight)
-            ).apply {
-                gravity = android.view.Gravity.CENTER_VERTICAL
-            }
-            setBackgroundColor(indicatorColor)
-        }
-        
-        // FrameLayout to hold bar + indicator overlay
-        val frameLayout = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                pxFromDp(barWidth),
-                pxFromDp(max(barHeight, indicatorHeight))
-            ).apply {
-                setMargins(16, 16, 16, 16)
-            }
-            addView(barBackgroundView!!)
-            addView(targetZoneView!!)
-            addView(indicatorView!!)
-        }
-        
-        barContainer?.addView(frameLayout)
-        
-        // Initial positioning
-        updateTargetZone()
-        positionIndicator(0f)
-    }
-
-    private fun rebuildBar() {
-        buildBar()
-        if (isAnimating) {
-            restartAnimation()
-        }
-    }
-
-    private fun updateTargetZone() {
-        targetZoneView?.let { zone ->
-            val frameWidth = pxFromDp(barWidth)
-            val startX = (frameWidth * targetZoneStartRatio).toInt()
-            val endX = (frameWidth * targetZoneEndRatio).toInt()
-            val width = max(1, endX - startX)
-            
-            val params = zone.layoutParams as FrameLayout.LayoutParams
-            params.width = width
-            params.leftMargin = startX
-            params.height = pxFromDp(barHeight)
-            params.gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
-            zone.layoutParams = params
-            zone.setBackgroundColor(targetZoneColor)
-        }
-    }
-
-    private fun positionIndicator(positionRatio: Float) {
-        // positionRatio: 0 = left, 1 = right, 0.5 = center (for left→right sweep)
-        // But we want continuous left↔right, so map 0→1→0
-        currentIndicatorPosition = positionRatio
-        
-        indicatorView?.let { indicator ->
-            val frameWidth = pxFromDp(barWidth)
-            val indicatorX = (frameWidth * positionRatio).toInt() - pxFromDp(indicatorWidth) / 2
-            
-            val params = indicator.layoutParams as FrameLayout.LayoutParams
-            params.leftMargin = indicatorX.coerceIn(0, frameWidth - pxFromDp(indicatorWidth))
-            indicator.layoutParams = params
-        }
-        
-        // Check if indicator is in target zone
-        checkTargetZone()
-    }
-
-    private fun checkTargetZone() {
-        val wasInZone = isInTargetZone
-        isInTargetZone = currentIndicatorPosition >= targetZoneStartRatio && currentIndicatorPosition <= targetZoneEndRatio
-        
-        // Trigger based on sensitivity mode
-        when (sensitivityMode) {
-            0 -> {
-                // Edge trigger: only trigger when ENTERING the zone
-                if (isInTargetZone && !wasInZone) {
-                    onTargetZoneEntered()
-                }
-            }
-            1 -> {
-                // Level trigger: trigger while IN zone (respects cooldown)
-                if (isInTargetZone) {
-                    onTargetZoneEntered()
-                }
-            }
-        }
-        
-        // Visual feedback
-        indicatorView?.let { indicator ->
-            if (isInTargetZone) {
-                indicator.setBackgroundColor(0xFF4CAF50.toInt()) // Green when in zone
-            } else {
-                indicator.setBackgroundColor(indicatorColor)
-            }
-        }
-        
-        updateStatusDisplay()
-    }
-
-    private fun onTargetZoneEntered() {
-        val now = System.currentTimeMillis()
-        if (now - lastTriggerTime >= cooldownMs) {
-            lastTriggerTime = now
-            detectionCount++
-            triggerClickAtCurrentPosition()
+        val shouldScan = s.isTestBarOpen && s.isTestBarScanning
+        if (shouldScan && !isAnimating) {
+            startAnimator()
+        } else if (!shouldScan && isAnimating) {
+            stopAnimatorInternal()
             updateStatusDisplay()
         }
     }
 
-    private fun triggerClickAtCurrentPosition() {
-        // Calculate screen coordinates for the click
-        indicatorView?.let { indicator ->
-            val location = IntArray(2)
-            indicator.getLocationOnScreen(location)
-            val clickX = location[0] + indicator.width / 2f
-            val clickY = location[1] + indicator.height / 2f
-            
-            Log.d("TestBarActivity", "Trigger click at screen coords: ($clickX, $clickY)")
-            
-            // Visual flash feedback
-            indicator.animate()
-                .scaleX(1.5f)
-                .scaleY(1.5f)
-                .setDuration(50)
-                .withEndAction {
-                    indicator.animate().scaleX(1f).scaleY(1f).setDuration(100).start()
+    private fun profileSignature(profile: CalibrationProfile?): String {
+        if (profile == null) return "none"
+        val b = profile.testBarConfig
+        val d = profile.detectorConfig
+        return "${profile.id}|${profile.updatedAt}|$b|${d.sensitivityMode}|${d.cooldownMs}"
+    }
+
+    private fun loadFromProfile(restartAnimation: Boolean) {
+        val s = session ?: return
+        val profile = s.activeProfile ?: return
+        val wasScanning = isAnimating
+        applyingConfig = true
+        config = profile.testBarConfig
+        detector = profile.detectorConfig
+        loadedSignature = profileSignature(profile)
+        detectionCount = 0
+        triggerRule.reset()
+        applyConfigToControls()
+        renderBar()
+        applyingConfig = false
+        updateProfileButtonText()
+        updateStatusDisplay()
+        if (restartAnimation || wasScanning) {
+            restartAnimator()
+        } else {
+            positionIndicator(0f)
+        }
+    }
+
+    private fun applyConfigToControls() {
+        findViewById<Slider>(R.id.slider_bar_width).value = config.barWidthDp.toFloat().coerceIn(300f, 1200f)
+        findViewById<Slider>(R.id.slider_bar_height).value = config.barHeightDp.toFloat().coerceIn(20f, 100f)
+        findViewById<Slider>(R.id.slider_sweep_duration).value = config.sweepDurationMs.toFloat().coerceIn(500f, 5000f)
+        findViewById<Slider>(R.id.slider_target_start).value = config.targetZoneStartRatio.coerceIn(0f, 0.9f)
+        findViewById<Slider>(R.id.slider_target_end).value = config.targetZoneEndRatio.coerceIn(0.1f, 1f)
+        findViewById<Slider>(R.id.slider_click_interval).value = config.clickIntervalMs.toFloat().coerceIn(100f, 3000f)
+        findViewById<Slider>(R.id.slider_cooldown).value = detector.cooldownMs.toFloat().coerceIn(50f, 2000f)
+        findViewById<AppCompatSpinner>(R.id.spinner_sensitivity).setSelection(
+            if (detector.sensitivityMode == DetectorConfig.MODE_EDGE) 0 else 1,
+            false
+        )
+        updateAllLabels()
+        updateTargetColorButton()
+        updateIndicatorColorButton()
+    }
+
+    private fun setupControls() {
+        barContainer = findViewById(R.id.bar_container)
+        val switchIntegration = findViewById<SwitchCompat?>(R.id.switch_capture_integration)
+        switchIntegration?.let {
+            it.isChecked = false
+            it.isEnabled = false
+            it.visibility = View.GONE
+        }
+        findViewById<TextView?>(R.id.tv_integration_status)?.text =
+            "测试条点击使用活动标定状态的点击目标与无障碍手势"
+
+        findViewById<MaterialButton>(R.id.btn_back).setOnClickListener { finish() }
+        findViewById<MaterialButton>(R.id.btn_profile_selector).setOnClickListener { showProfileSelector() }
+
+        findViewById<Slider>(R.id.slider_bar_width).addOnChangeListener { _, value, _ ->
+            updateLabel(R.id.tv_bar_width_value, value.toInt().toString())
+            if (!applyingConfig) updateConfig { copy(barWidthDp = value.toInt()) }
+        }
+        findViewById<Slider>(R.id.slider_bar_height).addOnChangeListener { _, value, _ ->
+            updateLabel(R.id.tv_bar_height_value, value.toInt().toString())
+            if (!applyingConfig) updateConfig { copy(barHeightDp = value.toInt()) }
+        }
+        findViewById<Slider>(R.id.slider_sweep_duration).addOnChangeListener { _, value, _ ->
+            updateLabel(R.id.tv_sweep_duration_value, "${value.toInt()}ms")
+            if (!applyingConfig) updateConfig { copy(sweepDurationMs = value.toLong()) }
+        }
+        findViewById<Slider>(R.id.slider_target_start).addOnChangeListener { _, value, _ ->
+            updateLabel(R.id.tv_target_start_value, String.format(Locale.US, "%.0f%%", value * 100f))
+            if (!applyingConfig) updateConfig { copy(targetZoneStartRatio = value) }
+        }
+        findViewById<Slider>(R.id.slider_target_end).addOnChangeListener { _, value, _ ->
+            updateLabel(R.id.tv_target_end_value, String.format(Locale.US, "%.0f%%", value * 100f))
+            if (!applyingConfig) updateConfig { copy(targetZoneEndRatio = value) }
+        }
+        findViewById<Slider>(R.id.slider_click_interval).addOnChangeListener { _, value, _ ->
+            updateLabel(R.id.tv_click_interval_value, "${value.toInt()}ms")
+            if (!applyingConfig) updateConfig { copy(clickIntervalMs = value.toLong()) }
+        }
+        findViewById<Slider>(R.id.slider_cooldown).addOnChangeListener { _, value, _ ->
+            updateLabel(R.id.tv_cooldown_value, "${value.toInt()}ms")
+            if (!applyingConfig) updateDetector { copy(cooldownMs = value.toLong()) }
+        }
+
+        val spinner = findViewById<AppCompatSpinner>(R.id.spinner_sensitivity)
+        val adapter = ArrayAdapter.createFromResource(
+            this, R.array.sensitivity_modes, android.R.layout.simple_spinner_item
+        )
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        spinner.adapter = adapter
+        spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (applyingConfig) return
+                updateDetector { copy(sensitivityMode = if (position == 0) DetectorConfig.MODE_EDGE else DetectorConfig.MODE_LEVEL) }
+            }
+
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+        }
+
+        findViewById<MaterialButton>(R.id.btn_target_color).setOnClickListener { cycleTargetColor() }
+        findViewById<MaterialButton>(R.id.btn_indicator_color).setOnClickListener { cycleIndicatorColor() }
+
+        findViewById<MaterialButton>(R.id.btn_start_anim).setOnClickListener {
+            session?.setTestBarScanning(true)
+        }
+        findViewById<MaterialButton>(R.id.btn_stop_anim).setOnClickListener {
+            session?.setTestBarScanning(false)
+        }
+        findViewById<MaterialButton>(R.id.btn_simulate_detection).setOnClickListener { simulateDetection() }
+        findViewById<MaterialButton>(R.id.btn_reset).setOnClickListener { resetTest() }
+        findViewById<MaterialButton?>(R.id.btn_save_test_bar)?.setOnClickListener { saveFromCommand() }
+    }
+
+    private fun updateConfig(transform: TestBarConfig.() -> TestBarConfig) {
+        config = config.transform()
+        updateTargetZoneLabels()
+        rebuildBarKeepingAnimation()
+        updateStatusDisplay()
+    }
+
+    private fun updateDetector(transform: DetectorConfig.() -> DetectorConfig) {
+        detector = detector.transform()
+        // Cooldown / sensitivity changes apply to the next animation run too.
+        if (isAnimating) restartAnimator()
+    }
+
+    /** Called by CueRuntime when the floating ball or the button asks to save the test bar. */
+    fun saveFromCommand() {
+        runOnUiThread {
+            val s = session ?: return@runOnUiThread
+            val profile = s.activeProfile ?: return@runOnUiThread
+            val result = s.saveTestBarSettings(
+                profileId = profile.id,
+                testBarConfig = config,
+                sensitivityMode = detector.sensitivityMode,
+                cooldownMs = detector.cooldownMs
+            )
+            toast(result.message ?: if (result.success) "测试条设置已保存" else "保存失败")
+        }
+    }
+
+    private fun showProfileSelector() {
+        val s = session ?: return
+        val profiles = s.profiles
+        val labels = profiles.map {
+            if (it.id == s.activeProfileId) "${it.name}  ·  当前" else it.name
+        }.toMutableList()
+        labels.add("＋ 新建标定状态")
+        AlertDialog.Builder(this)
+            .setTitle("标定状态")
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (which < profiles.size) {
+                    val result = s.setActiveProfile(profiles[which].id)
+                    if (!result.success) toast(result.message ?: "切换失败")
+                } else {
+                    showCreateProfileDialog()
                 }
-                .start()
-            
-            // If integration enabled, send broadcast to CaptureService
-            if (enableCaptureServiceIntegration) {
-                sendClickBroadcast(clickX, clickY, clickIntervalMs)
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun showCreateProfileDialog() {
+        val s = session ?: return
+        val input = EditText(this).apply {
+            hint = "输入标定状态名称"
+            inputType = InputType.TYPE_CLASS_TEXT
+            setSingleLine(true)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("新建标定状态")
+            .setView(input)
+            .setPositiveButton("新建", null)
+            .setNegativeButton("取消", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val result = s.createProfile(input.text.toString())
+                if (result.success) {
+                    toast(result.message ?: "已新建标定状态")
+                    dialog.dismiss()
+                } else {
+                    input.error = result.message ?: "无法新建标定状态"
+                    toast(result.message ?: "无法新建标定状态")
+                }
             }
         }
+        dialog.show()
     }
 
-    private fun sendClickBroadcast(x: Float, y: Float, intervalMs: Long) {
-        val intent = Intent(ClickAccessibilityService.ACTION_DO_CLICK).apply {
-            putExtra(ClickAccessibilityService.EXTRA_CLICK_X, x)
-            putExtra(ClickAccessibilityService.EXTRA_CLICK_Y, y)
-            putExtra(ClickAccessibilityService.EXTRA_CLICK_INTERVAL, intervalMs)
+    private fun updateProfileButtonText() {
+        val btn = findViewById<MaterialButton?>(R.id.btn_profile_selector) ?: return
+        val name = session?.activeProfile?.name ?: "默认"
+        btn.text = "配置: $name"
+    }
+
+    private fun renderBar() {
+        val container = barContainer ?: return
+        container.removeAllViews()
+        val density = resources.displayMetrics.density
+        val availableWidth = resources.displayMetrics.widthPixels - (48 * density).toInt()
+        val frameWidth = min(pxFromDp(config.barWidthDp), availableWidth).coerceAtLeast(pxFromDp(120))
+        val barHeight = pxFromDp(config.barHeightDp)
+        val indicatorHeight = pxFromDp(config.indicatorHeightDp)
+        val indicatorWidth = pxFromDp(config.indicatorWidthDp).coerceAtLeast(1)
+        val frameHeight = max(barHeight, indicatorHeight) + pxFromDp(16)
+
+        val barBgView = View(this).apply {
+            layoutParams = FrameLayout.LayoutParams(frameWidth, barHeight).apply {
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            this.background = GradientDrawable().apply {
+                cornerRadius = 4f * density
+                setColor(config.barBackgroundColor)
+            }
         }
-        intent.setPackage(packageName)
-        sendBroadcast(intent)
-        Log.d("TestBarActivity", "Sent click broadcast to CaptureService with interval=${intervalMs}ms")
+        val zone = View(this).apply {
+            this.background = GradientDrawable().apply {
+                cornerRadius = 4f * density
+                setColor(config.targetZoneColor)
+            }
+        }
+        val indicator = View(this).apply {
+            this.background = GradientDrawable().apply {
+                cornerRadius = 2f * density
+                setColor(config.indicatorColor)
+            }
+        }
+        val frame = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(frameWidth, frameHeight).apply {
+                setMargins(pxFromDp(8), pxFromDp(8), pxFromDp(8), pxFromDp(8))
+            }
+            addView(barBgView)
+            addView(zone)
+            addView(indicator)
+        }
+        container.addView(frame)
+
+        barFrame = frame
+        barBackgroundView = barBgView
+        targetZoneView = zone
+        indicatorView = indicator
+        updateTargetZoneGeometry()
+        positionIndicator(currentIndicatorPosition.coerceIn(0f, 1f))
     }
 
-    private fun startAnimation() {
+    private fun rebuildBarKeepingAnimation() {
+        val wasAnimating = isAnimating
+        renderBar()
+        if (wasAnimating) restartAnimator()
+    }
+
+    private fun updateTargetZoneGeometry() {
+        val frame = barFrame ?: return
+        val zone = targetZoneView ?: return
+        val frameWidth = frame.layoutParams.width
+        val barHeight = pxFromDp(config.barHeightDp)
+        val lo = min(config.targetZoneStartRatio, config.targetZoneEndRatio).coerceIn(0f, 1f)
+        val hi = max(config.targetZoneStartRatio, config.targetZoneEndRatio).coerceIn(0f, 1f)
+        val startX = (frameWidth * lo).toInt()
+        val endX = (frameWidth * hi).toInt()
+        val params = FrameLayout.LayoutParams(max(1, endX - startX), barHeight).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            leftMargin = startX
+        }
+        zone.layoutParams = params
+    }
+
+    private fun positionIndicator(positionRatio: Float) {
+        currentIndicatorPosition = positionRatio.coerceIn(0f, 1f)
+        val frame = barFrame ?: return
+        val indicator = indicatorView ?: return
+        val frameWidth = frame.layoutParams.width
+        val indicatorWidth = pxFromDp(config.indicatorWidthDp).coerceAtLeast(1)
+        val indicatorHeight = pxFromDp(config.indicatorHeightDp)
+        val x = (frameWidth * currentIndicatorPosition).toInt() - indicatorWidth / 2
+        val params = (indicator.layoutParams as? FrameLayout.LayoutParams)
+            ?: FrameLayout.LayoutParams(indicatorWidth, indicatorHeight).apply {
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            }
+        params.width = indicatorWidth
+        params.height = indicatorHeight
+        params.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        params.leftMargin = x.coerceIn(0, max(0, frameWidth - indicatorWidth))
+        indicator.layoutParams = params
+        indicator.background = GradientDrawable().apply {
+            cornerRadius = 2f * resources.displayMetrics.density
+            setColor(config.indicatorColor)
+        }
+    }
+
+    private fun checkTargetZone() {
+        val lo = min(config.targetZoneStartRatio, config.targetZoneEndRatio)
+        val hi = max(config.targetZoneStartRatio, config.targetZoneEndRatio)
+        inTargetZone = currentIndicatorPosition in lo..hi
+        val shouldTrigger = triggerRule.evaluate(
+            inZone = inTargetZone,
+            nowMs = SystemClock.elapsedRealtime(),
+            cooldownMs = detector.cooldownMs,
+            sensitivityMode = detector.sensitivityMode
+        )
+        if (shouldTrigger) performSimulatedClick()
+        updateStatusDisplay()
+    }
+
+    private fun performSimulatedClick() {
+        val s = session ?: return
+        val target = s.activeProfile?.clickTarget
+        if (target == null || !target.hasValidTarget()) {
+            giveFeedback("点击目标无效，请先完成标定")
+            return
+        }
+        if (ClickAccessibilityService.instance == null) {
+            giveFeedback("无障碍服务未开启，无法模拟点击")
+            return
+        }
+        if (CueRuntime.performClickAt(target.x, target.y)) {
+            detectionCount++
+            lastFeedback = null
+            indicatorView?.let { indicator ->
+                indicator.animate().scaleX(1.35f).scaleY(1.35f).setDuration(60)
+                    .withEndAction { indicator.animate().scaleX(1f).scaleY(1f).setDuration(100).start() }
+                    .start()
+            }
+        } else {
+            giveFeedback("模拟点击失败，请检查无障碍服务")
+        }
+        updateStatusDisplay()
+    }
+
+    private fun giveFeedback(message: String) {
+        lastFeedback = message
+        lastFeedbackAt = SystemClock.elapsedRealtime()
+        toast(message)
+    }
+
+    private fun startAnimator() {
         if (isAnimating) return
         isAnimating = true
-        
-        // ValueAnimator from 0 to 1 (left to right) then back
-        sweepAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = (sweepDurationMs / 2).toLong() // Half cycle
+        detectionCount = 0
+        triggerRule.reset()
+        currentIndicatorPosition = 0f
+        positionIndicator(0f)
+        val halfCycle = max(50L, config.sweepDurationMs / 2)
+        sweepAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = halfCycle
             interpolator = LinearInterpolator()
-            repeatCount = ValueAnimator.INFINITE
-            repeatMode = ValueAnimator.REVERSE // Go back and forth
+            repeatCount = android.animation.ValueAnimator.INFINITE
+            repeatMode = android.animation.ValueAnimator.REVERSE
             addUpdateListener { animation ->
-                val value = animation.animatedValue as Float
-                positionIndicator(value)
+                positionIndicator(animation.animatedValue as Float)
+                checkTargetZone()
             }
             start()
         }
-        
         updateStatusDisplay()
-        Log.d("TestBarActivity", "Animation started")
     }
 
-    private fun stopAnimation() {
+    private fun stopAnimatorInternal() {
         isAnimating = false
         sweepAnimator?.cancel()
         sweepAnimator = null
         updateStatusDisplay()
-        Log.d("TestBarActivity", "Animation stopped")
     }
 
-    private fun restartAnimation() {
-        stopAnimation()
-        startAnimation()
+    private fun restartAnimator() {
+        stopAnimatorInternal()
+        startAnimator()
     }
 
     private fun simulateDetection() {
-        // Manually trigger a detection at current position
-        onTargetZoneEntered()
+        performSimulatedClick()
     }
 
     private fun resetTest() {
-        stopAnimation()
+        session?.setTestBarScanning(false)
+        stopAnimatorInternal()
         detectionCount = 0
-        lastTriggerTime = 0
+        triggerRule.reset()
+        lastFeedback = null
         positionIndicator(0f)
         updateStatusDisplay()
     }
@@ -458,231 +493,85 @@ class TestBarActivity : AppCompatActivity() {
         val tvStatus = findViewById<TextView>(R.id.tv_status)
         val tvDetectionCount = findViewById<TextView>(R.id.tv_detection_count)
         val tvPosition = findViewById<TextView>(R.id.tv_indicator_position)
-        
-        val statusText = if (isAnimating) {
-            if (isInTargetZone) "🟢 指示器在目标区内" else "🔵 指示器扫描中..."
+        val feedback = lastFeedback
+        val statusText = if (feedback != null && SystemClock.elapsedRealtime() - lastFeedbackAt < 1600) {
+            feedback
+        } else if (isAnimating) {
+            if (inTargetZone) "🟢 指示器在目标区内" else "🔵 指示器扫描中..."
         } else {
             "🔴 动画已停止"
         }
         tvStatus.text = statusText
         tvDetectionCount.text = "触发次数: $detectionCount"
-        tvPosition.text = String.format("指示器位置: %.1f%%", currentIndicatorPosition * 100)
+        tvPosition.text = String.format(Locale.US, "指示器位置: %.1f%%", currentIndicatorPosition * 100f)
+    }
+
+    private fun updateAllLabels() {
+        updateLabel(R.id.tv_bar_width_value, config.barWidthDp.toString())
+        updateLabel(R.id.tv_bar_height_value, config.barHeightDp.toString())
+        updateLabel(R.id.tv_sweep_duration_value, "${config.sweepDurationMs}ms")
+        updateLabel(R.id.tv_click_interval_value, "${config.clickIntervalMs}ms")
+        updateLabel(R.id.tv_cooldown_value, "${detector.cooldownMs}ms")
+        updateTargetZoneLabels()
     }
 
     private fun updateTargetZoneLabels() {
-        findViewById<TextView>(R.id.tv_target_start_value).text = String.format("%.0f%%", targetZoneStartRatio * 100)
-        findViewById<TextView>(R.id.tv_target_end_value).text = String.format("%.0f%%", targetZoneEndRatio * 100)
+        updateLabel(R.id.tv_target_start_value, String.format(Locale.US, "%.0f%%", config.targetZoneStartRatio * 100f))
+        updateLabel(R.id.tv_target_end_value, String.format(Locale.US, "%.0f%%", config.targetZoneEndRatio * 100f))
+    }
+
+    private fun updateLabel(viewId: Int, text: String) {
+        findViewById<TextView>(viewId).text = text
     }
 
     private fun cycleTargetColor() {
         val colors = intArrayOf(
-            0xFFFF5722.toInt(), // Orange
-            0xFFE91E63.toInt(), // Pink
-            0xFF9C27B0.toInt(), // Purple
-            0xFF3F51B5.toInt(), // Indigo
-            0xFF2196F3.toInt(), // Blue
-            0xFF00BCD4.toInt(), // Cyan
-            0xFF009688.toInt(), // Teal
-            0xFF4CAF50.toInt(), // Green
-            0xFF8BC34A.toInt(), // Light Green
-            0xFFCDDC39.toInt(), // Lime
-            0xFFFFEB3B.toInt(), // Yellow
-            0xFFFFC107.toInt()  // Amber
+            0xFFFF5722.toInt(), 0xFFE91E63.toInt(), 0xFF9C27B0.toInt(), 0xFF3F51B5.toInt(),
+            0xFF2196F3.toInt(), 0xFF00BCD4.toInt(), 0xFF009688.toInt(), 0xFF4CAF50.toInt(),
+            0xFF8BC34A.toInt(), 0xFFCDDC39.toInt(), 0xFFFFEB3B.toInt(), 0xFFFFC107.toInt()
         )
-        val currentIndex = colors.indexOf(targetZoneColor)
-        val nextIndex = (currentIndex + 1) % colors.size
-        targetZoneColor = colors[nextIndex]
-        updateTargetZone()
+        val index = colors.indexOf(config.targetZoneColor)
+        config = config.copy(targetZoneColor = colors[(index + 1) % colors.size])
         updateTargetColorButton()
+        rebuildBarKeepingAnimation()
     }
 
     private fun cycleIndicatorColor() {
         val colors = intArrayOf(
-            0xFF2196F3.toInt(), // Blue
-            0xFF4CAF50.toInt(), // Green
-            0xFFFF5722.toInt(), // Orange
-            0xFFE91E63.toInt(), // Pink
-            0xFF9C27B0.toInt(), // Purple
-            0xFFFFEB3B.toInt(), // Yellow
-            0xFF00BCD4.toInt(), // Cyan
-            0xFF795548.toInt()  // Brown
+            0xFF2196F3.toInt(), 0xFF4CAF50.toInt(), 0xFFFF5722.toInt(), 0xFFE91E63.toInt(),
+            0xFF9C27B0.toInt(), 0xFFFFEB3B.toInt(), 0xFF00BCD4.toInt(), 0xFF795548.toInt()
         )
-        val currentIndex = colors.indexOf(indicatorColor)
-        val nextIndex = (currentIndex + 1) % colors.size
-        indicatorColor = colors[nextIndex]
-        if (!isInTargetZone) {
-            indicatorView?.setBackgroundColor(indicatorColor)
-        }
+        val index = colors.indexOf(config.indicatorColor)
+        config = config.copy(indicatorColor = colors[(index + 1) % colors.size])
         updateIndicatorColorButton()
+        indicatorView?.background = GradientDrawable().apply {
+            cornerRadius = 2f * resources.displayMetrics.density
+            setColor(config.indicatorColor)
+        }
     }
 
     private fun updateTargetColorButton() {
         val btn = findViewById<MaterialButton>(R.id.btn_target_color)
-        btn.setBackgroundColor(targetZoneColor)
+        btn.backgroundTintList = android.content.res.ColorStateList.valueOf(config.targetZoneColor)
         btn.text = "目标色"
     }
 
     private fun updateIndicatorColorButton() {
         val btn = findViewById<MaterialButton>(R.id.btn_indicator_color)
-        btn.setBackgroundColor(indicatorColor)
+        btn.backgroundTintList = android.content.res.ColorStateList.valueOf(config.indicatorColor)
         btn.text = "指示器色"
     }
 
-    private fun updateIntegrationStatus() {
-        val tv = findViewById<TextView>(R.id.tv_integration_status)
-        tv.text = if (enableCaptureServiceIntegration) {
-            "🟢 已启用 CaptureService 集成 (广播点击)"
-        } else {
-            "🔴 未启用集成 (仅本地视觉反馈)"
-        }
-        tv.setTextColor(if (enableCaptureServiceIntegration) 0xFF4CAF50.toInt() else 0xFFEF5350.toInt())
+    private fun pxFromDp(dp: Int): Int = (dp * resources.displayMetrics.density + 0.5f).toInt()
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
-    private fun loadConfig() {
-        // Load active profile config
-        val activeProfile = profileRepository.getActiveProfile()
-        activeProfile?.let { profile ->
-            val config = profile.detectorConfig
-            if (config.hasValidRoi()) {
-                // Map ROI to test bar parameters
-                // For now, just use HSV range for target color
-                val hsv = config.hsvRange
-                // Convert HSV to RGB for target zone color
-                targetZoneColor = Color.HSVToColor(floatArrayOf(
-                    (hsv.hMin + hsv.hMax) / 2,
-                    (hsv.sMin + hsv.sMax) / 2,
-                    (hsv.vMin + hsv.vMax) / 2
-                ))
-                updateTargetZone()
-                updateTargetColorButton()
-            }
-            
-            // Use click target cooldown if set
-            // cooldownMs = config.cooldownMs
-        }
-        
-        // Observe config changes
-        detectorConfigListener = { config ->
-            runOnUiThread {
-                val hsv = config.hsvRange
-                targetZoneColor = Color.HSVToColor(floatArrayOf(
-                    (hsv.hMin + hsv.hMax) / 2,
-                    (hsv.sMin + hsv.sMax) / 2,
-                    (hsv.vMin + hsv.vMax) / 2
-                ))
-                updateTargetZone()
-                updateTargetColorButton()
-            }
-        }
-        configRepository.observeDetectorConfig(detectorConfigListener!!)
-    }
-
-    private fun showProfileSelector() {
-        val profiles = profileRepository.getProfiles()
-        val activeId = profileRepository.getActiveProfileId()
-        
-        val items = profiles.map { profile ->
-            "${profile.name}${if (profile.id == activeId) " ✓" else ""}"
-        }.toTypedArray()
-        
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("选择标定配置")
-            .setItems(items) { _, which ->
-                val selectedProfile = profiles[which]
-                profileRepository.setActiveProfileId(selectedProfile.id)
-                loadConfig()
-                updateProfileButtonText()
-            }
-            .setNegativeButton("取消", null)
-            .setPositiveButton("新建配置") { _, _ ->
-                showCreateProfileDialog()
-            }
-            .show()
-    }
-
-    private fun showCreateProfileDialog() {
-        val input = android.widget.EditText(this).apply {
-            hint = "输入配置名称"
-        }
-        
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("新建标定配置")
-            .setView(input)
-            .setPositiveButton("创建") { _, _ ->
-                val name = input.text.toString().trim()
-                if (name.isNotEmpty()) {
-                    val newProfile = CalibrationProfile.createDefault(name)
-                    profileRepository.addProfile(newProfile)
-                    profileRepository.setActiveProfileId(newProfile.id)
-                    loadConfig()
-                    updateProfileButtonText()
-                }
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-
-    private fun updateProfileButtonText() {
-        val activeProfile = profileRepository.getActiveProfile()
-        val btn = findViewById<MaterialButton>(R.id.btn_profile_selector)
-        btn.text = "配置: ${activeProfile?.name ?: "默认配置"}"
-    }
-
-    private fun pxFromDp(dp: Int): Int {
-        return (dp * resources.displayMetrics.density).toInt()
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        stopAnimation()
-        detectorConfigListener?.let { configRepository.removeDetectorConfigListener(it) }
-        try {
-            unregisterReceiver(floatingBallReceiver)
-        } catch (e: Exception) {
-            // Already unregistered
-        }
-    }
-
-    private fun saveCurrentStateAsProfile() {
-        val activeProfile = profileRepository.getActiveProfile()
-        activeProfile?.let { profile ->
-            // Create HSV range from current target zone color
-            val hsv = floatArrayOf(0f, 0f, 0f)
-            Color.colorToHSV(targetZoneColor, hsv)
-            val h = hsv[0]
-            val s = hsv[1]
-            val v = hsv[2]
-            
-            val hsvRange = HSVRange(
-                hMin = max(0f, h - 10f),
-                hMax = min(360f, h + 10f),
-                sMin = max(0f, s - 0.15f),
-                sMax = min(1f, s + 0.15f),
-                vMin = max(0f, v - 0.15f),
-                vMax = min(1f, v + 0.15f)
-            )
-            
-            // Create detector config with current settings
-            val detectorConfig = DetectorConfig(
-                hsvRange = hsvRange,
-                cooldownMs = cooldownMs
-            )
-            
-            // Create click target at current indicator position (center of target zone)
-            val clickTarget = com.mingsiamz.cue.config.ClickTarget(
-                x = (targetZoneStartRatio + targetZoneEndRatio) / 2f * barWidth,
-                y = barHeight.toFloat() / 2f
-            )
-            
-            // Update profile with current test bar state
-            val updatedProfile = profile.copyWithConfig(detectorConfig, clickTarget)
-            profileRepository.updateProfile(updatedProfile)
-            
-            Toast.makeText(this, "已保存到配置: ${profile.name}", Toast.LENGTH_SHORT).show()
-            Log.d("TestBarActivity", "Saved test bar state to profile: ${profile.name}")
-        } ?: run {
-            // No active profile, show dialog to create one
-            showCreateProfileDialog()
-        }
+    companion object {
+        @Volatile
+        @JvmStatic
+        var instance: TestBarActivity? = null
+            private set
     }
 }

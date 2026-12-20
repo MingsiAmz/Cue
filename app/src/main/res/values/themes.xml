@@ -20,6 +20,18 @@
         <item name="android:windowBackground">@color/background</item>
     </style>
 
+    <style name="Theme.Cue.Transparent" parent="Theme.Cue">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
     <style name="PermissionCard" parent="Widget.Material3.CardView.Elevated">
         <item name="cardCornerRadius">12dp</item>
         <item name="cardElevation">1dp</item>

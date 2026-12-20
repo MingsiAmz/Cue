@@ -537,6 +537,15 @@
                     app:cornerRadius="10dp"
                     style="@style/Widget.Material3.Button.OutlinedButton" />
             </LinearLayout>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_save_test_bar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="保存当前标定"
+                android:textSize="13sp"
+                app:cornerRadius="10dp" />
         </LinearLayout>
 
     </LinearLayout>

@@ -1,16 +1,20 @@
 package com.mingsiamz.cue
 
-import android.app.*
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import com.mingsiamz.cue.accessibility.ClickAccessibilityService
-import com.mingsiamz.cue.config.ClickTarget
-import com.mingsiamz.cue.config.ConfigRepository
-import com.mingsiamz.cue.config.DetectorConfig
 import android.graphics.Bitmap
 import android.graphics.ImageFormat
+import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -18,291 +22,366 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
+import android.util.DisplayMetrics
 import android.util.Log
 import android.view.WindowManager
-import androidx.localbroadcastmanager.content.LocalBroadcastManager
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import com.mingsiamz.cue.session.CaptureState
 
+/**
+ * Foreground MediaProjection adapter. All policy lives in CueSession; this service only
+ * owns the projection, scans frames through Detector and injects clicks at the calibrated
+ * target through ClickAccessibilityService. It never decides which profile is active.
+ */
 class CaptureService : Service() {
 
     private var mediaProjection: MediaProjection? = null
-    private var mediaProjectionNonNull: MediaProjection? = null
     private var imageReader: ImageReader? = null
-    private var virtualDisplay: android.hardware.display.VirtualDisplay? = null
+    private var virtualDisplay: VirtualDisplay? = null
     private val detector = Detector()
-    private val TAG = "CaptureService"
-    private var calibrationMode = false
-    private var configJob: Job? = null
-    private val configScope = CoroutineScope(Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private var singleFrameMode = false
+    private var frameDelivered = false
+    private var mismatchHandled = false
+    private var destroying = false
+    private var pendingCalibrationFrame = false
+    private var calibrationTimeout: Runnable? = null
+    private var lastNoAccessibilityToastAt = 0L
+    private var screenWidth = 0
+    private var screenHeight = 0
+    private var densityDpi = 0
+
     companion object {
+        private const val TAG = "CaptureService"
+        const val CHANNEL_CAPTURE = "cue_capture"
+        private const val NOTIFICATION_ID = 1
+
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
-        const val EXTRA_CALIBRATION_MODE = "calibration_mode"
-        const val ACTION_CALIBRATION_SCREENSHOT = "com.mingsiamz.cue.CALIBRATION_SCREENSHOT"
-        const val EXTRA_CALIBRATION_BITMAP = "calibration_bitmap"
-        
-        // Broadcast actions for capture status
-        const val ACTION_CAPTURE_STARTED = "com.mingsiamz.cue.CAPTURE_STARTED"
-        const val ACTION_CAPTURE_STOPPED = "com.mingsiamz.cue.CAPTURE_STOPPED"
-        
-        private const val CHANNEL_ID = "cue_capture"
-        private const val NOTIFICATION_ID = 1
+        const val EXTRA_SINGLE_FRAME = "single_frame"
+
+        const val ACTION_STOP_CAPTURE = "com.mingsiamz.cue.action.STOP_CAPTURE"
+        const val ACTION_REQUEST_CALIBRATION_FRAME = "com.mingsiamz.cue.action.REQUEST_CALIBRATION_FRAME"
     }
 
     override fun onCreate() {
         super.onCreate()
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Cue", NotificationManager.IMPORTANCE_LOW)
-        )
+        ensureChannel()
+    }
+
+    private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(NotificationManager::class.java)
+            if (manager.getNotificationChannel(CHANNEL_CAPTURE) == null) {
+                manager.createNotificationChannel(
+                    NotificationChannel(CHANNEL_CAPTURE, "屏幕捕获", NotificationManager.IMPORTANCE_LOW).apply {
+                        description = "整屏捕获运行中"
+                        setShowBadge(false)
+                    }
+                )
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        when (intent?.action) {
+            ACTION_STOP_CAPTURE -> {
+                CueRuntime.stopCapture()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_REQUEST_CALIBRATION_FRAME -> {
+                beginCalibrationFrameRequest()
+                return START_NOT_STICKY
+            }
         }
 
-        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
-        val resultData = intent?.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
-        calibrationMode = intent?.getBooleanExtra(EXTRA_CALIBRATION_MODE, false) ?: false
-
-        if (resultData == null || resultCode != Activity.RESULT_OK) {
-            Log.e(TAG, "Invalid MediaProjection data: resultCode=$resultCode, data=$resultData")
+        singleFrameMode = intent?.getBooleanExtra(EXTRA_SINGLE_FRAME, false) ?: false
+        if (intent == null) {
             stopSelf()
+            return START_NOT_STICKY
+        }
+
+        startForegroundCompat(buildNotification())
+
+        val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+        val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(EXTRA_RESULT_DATA)
+        }
+        if (resultCode != Activity.RESULT_OK || resultData == null) {
+            Log.e(TAG, "Invalid MediaProjection token: resultCode=$resultCode")
+            failStart("屏幕捕获授权无效，请重试")
             return START_NOT_STICKY
         }
 
         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        mediaProjection = manager.getMediaProjection(resultCode, resultData)
-
-        if (mediaProjection == null) {
-            Log.e(TAG, "Failed to get MediaProjection")
-            stopSelf()
+        val projection = try {
+            manager.getMediaProjection(resultCode, resultData)
+        } catch (e: Exception) {
+            Log.e(TAG, "getMediaProjection failed", e)
+            null
+        }
+        if (projection == null) {
+            failStart("无法启动屏幕捕获，请重试")
             return START_NOT_STICKY
         }
+        mediaProjection = projection
 
-        // Register MediaProjection callback BEFORE creating virtual display
-        // Required by Android 14+ (API 34): "Must register a callback before starting capture"
-        val projection = mediaProjection!!
+        // Android 14+ requires a callback registered before a virtual display is created.
         projection.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
-                super.onStop()
-                Log.d(TAG, "MediaProjection stopped")
-                mainHandler.post { stopSelf() }
+                if (!destroying) {
+                    mainHandler.post { stopSelf() }
+                }
             }
         }, mainHandler)
 
-        // Store non-null reference for later use
-        mediaProjectionNonNull = projection
-
-        val winManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val display = android.util.DisplayMetrics()
-        // Use getRealMetrics for API 30+ to avoid deprecated API
+        val windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            winManager.currentWindowMetrics.getBounds().let { bounds ->
-                display.widthPixels = bounds.width()
-                display.heightPixels = bounds.height()
-            }
-            // Get density DPI - WindowMetrics.getWindowContext() requires API 31+
-            // Fallback to 160 (mdpi) if not available
-            display.densityDpi = 160
+            val bounds = windowManager.currentWindowMetrics.bounds
+            screenWidth = bounds.width()
+            screenHeight = bounds.height()
         } else {
+            val metrics = DisplayMetrics()
             @Suppress("DEPRECATION")
-            winManager.defaultDisplay.getMetrics(display)
+            windowManager.defaultDisplay.getRealMetrics(metrics)
+            screenWidth = metrics.widthPixels
+            screenHeight = metrics.heightPixels
         }
-        val width = display.widthPixels
-        val height = display.heightPixels
-        val dpi = if (display.densityDpi > 0) display.densityDpi else 160 // Fallback to 160 (mdpi)
+        densityDpi = resources.displayMetrics.densityDpi.takeIf { it > 0 } ?: DisplayMetrics.DENSITY_DEFAULT
 
-        Log.d(TAG, "Screen size: ${width}x${height}, dpi: $dpi (densityDpi: ${display.densityDpi})")
-
-        // Try FLEX_RGBA_8888 first, fall back to RGBA_8888
-        var reader: ImageReader? = null
-        try {
-            reader = ImageReader.newInstance(width, height, ImageFormat.FLEX_RGBA_8888, 2)
-        } catch (e: Exception) {
-            Log.w(TAG, "FLEX_RGBA_8888 not supported, falling back to RGBA_8888", e)
-            try {
-                reader = ImageReader.newInstance(width, height, 0x1, 2) // ImageFormat.RGBA_8888 = 1
-            } catch (e2: Exception) {
-                Log.e(TAG, "Failed to create ImageReader", e2)
-                stopSelf()
-                return START_NOT_STICKY
-            }
+        val reader = createImageReader()
+        if (reader == null) {
+            failStart("无法创建屏幕捕获缓冲区，请重试")
+            return START_NOT_STICKY
         }
         imageReader = reader
-        Log.d(TAG, "ImageReader created successfully, launching config load...")
+        reader.setOnImageAvailableListener({ r -> onImageAvailable(r) }, mainHandler)
 
-        // Send capture started broadcast
-        if (!calibrationMode) {
-            sendCaptureStatusBroadcast(true)
+        val display = try {
+            projection.createVirtualDisplay(
+                "CueCapture",
+                screenWidth,
+                screenHeight,
+                densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                reader.surface,
+                null,
+                null
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "createVirtualDisplay failed", e)
+            null
         }
-
-        // Load config from DataStore
-        configJob = configScope.launch {
-            val repo = ConfigRepository(this@CaptureService)
-            val config = repo.getDetectorConfig()
-            val clickTarget = repo.getClickTarget()
-
-            Log.d(TAG, "Config loaded: hasValidRoi=${config.hasValidRoi()}, clickTarget=${clickTarget.x},${clickTarget.y}")
-            withContext(Dispatchers.Main) {
-                applyConfig(config, clickTarget, width, height, dpi, mediaProjectionNonNull!!)
-            }
+        if (display == null) {
+            failStart("无法创建整屏捕获，请重试")
+            return START_NOT_STICKY
         }
-
-        return START_STICKY
+        virtualDisplay = display
+        return START_NOT_STICKY
     }
 
-    private fun applyConfig(config: DetectorConfig, clickTarget: ClickTarget, width: Int, height: Int, dpi: Int, projection: MediaProjection) {
-        Log.d(TAG, "applyConfig called: width=$width, height=$height, dpi=$dpi, projection=$projection")
-        try {
-            if (config.hasValidRoi()) {
-                detector.roiLeft = config.roiLeft
-                detector.roiTop = config.roiTop
-                detector.roiRight = config.roiRight
-                detector.roiBottom = config.roiBottom
-            } else {
-                detector.roiLeft = 0
-                detector.roiTop = 0
-                detector.roiRight = width
-                detector.roiBottom = height
+    private fun createImageReader(): ImageReader? {
+        if (screenWidth <= 0 || screenHeight <= 0) return null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                return ImageReader.newInstance(screenWidth, screenHeight, ImageFormat.FLEX_RGBA_8888, 2)
+            } catch (e: Exception) {
+                Log.w(TAG, "FLEX_RGBA_8888 unavailable, falling back", e)
             }
-            detector.hMin = config.hsvRange.hMin
-            detector.hMax = config.hsvRange.hMax
-            detector.sMin = config.hsvRange.sMin
-            detector.sMax = config.hsvRange.sMax
-            detector.vMin = config.hsvRange.vMin
-            detector.vMax = config.hsvRange.vMax
-            detector.cooldownMs = config.cooldownMs
-
-            Log.d(TAG, "Detector config applied: roi=${detector.roiLeft}-${detector.roiRight},${detector.roiTop}-${detector.roiBottom}, hsv=[${detector.hMin},${detector.hMax}],[${detector.sMin},${detector.sMax}],[${detector.vMin},${detector.vMax}]")
+        }
+        return try {
+            ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 2)
         } catch (e: Exception) {
-            Log.e(TAG, "Error applying config", e)
-        }
-
-        if (calibrationMode) {
-            // In calibration mode, capture ONE frame and broadcast it via LocalBroadcastManager
-            var calibrationListenerSet = false
-            imageReader?.setOnImageAvailableListener({ reader ->
-                // Only process the first image
-                if (calibrationListenerSet) return@setOnImageAvailableListener
-                calibrationListenerSet = true
-                
-                reader.acquireLatestImage()?.use { img ->
-                    val bitmap = imageToBitmap(img) ?: return@use
-                    val broadcastIntent = Intent(ACTION_CALIBRATION_SCREENSHOT).apply {
-                        putExtra(EXTRA_CALIBRATION_BITMAP, bitmap)
-                    }
-                    Log.d(TAG, "Sending calibration screenshot broadcast via LocalBroadcastManager, bitmap=${bitmap.width}x${bitmap.height}")
-                    LocalBroadcastManager.getInstance(this@CaptureService).sendBroadcast(broadcastIntent)
-                    // Remove listener to prevent further callbacks
-                    imageReader?.setOnImageAvailableListener(null, null)
-                    // Stop after a short delay to allow broadcast delivery
-                    mainHandler.postDelayed({ stopSelf() }, 1000)
-                }
-            }, mainHandler)
-        } else {
-            // Normal detection mode - use a handler to avoid blocking the image reader thread
-            imageReader?.setOnImageAvailableListener({ reader ->
-                try {
-                    reader.acquireLatestImage()?.use { img ->
-                        try {
-                            val bitmap = imageToBitmap(img) ?: return@use
-                            val result = detector.detect(bitmap)
-                            if (result.triggered) {
-                                // Get click target from DataStore
-                                configScope.launch {
-                                    val repo = ConfigRepository(this@CaptureService)
-                                    val clickTarget = repo.getClickTarget()
-                                    if (clickTarget.hasValidTarget()) {
-                                        Log.d(TAG, "Triggered at detection (${result.cx}, ${result.cy}), sending click to (${clickTarget.x}, ${clickTarget.y})")
-                                        sendClickBroadcast(clickTarget.x, clickTarget.y)
-                                    } else {
-                                        Log.w(TAG, "Detection triggered but no valid click target configured")
-                                    }
-                                }
-                            }
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Error processing image", e)
-                        }
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error acquiring image", e)
-                }
-            }, mainHandler)
-        }
-
-        Log.d(TAG, "Creating virtual display: width=$width, height=$height, dpi=$dpi")
-        virtualDisplay = projection.createVirtualDisplay(
-            "CueDisplay",
-            width,
-            height,
-            dpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            imageReader!!.surface,
-            null,
+            Log.e(TAG, "Cannot create ImageReader", e)
             null
-        )
-        Log.d(TAG, "Virtual display created: ${virtualDisplay != null}")
+        }
+    }
+
+    private fun startForegroundCompat(notification: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun failStart(message: String) {
+        if (singleFrameMode) {
+            CueRuntime.cancelCalibrationFromOverlay(message)
+        } else {
+            CueRuntime.showToast(applicationContext, message)
+            CueRuntime.requireSession().onCaptureServiceStopped()
+        }
+        stopSelf()
+    }
+
+    private fun onImageAvailable(reader: ImageReader) {
+        val image = try {
+            reader.acquireLatestImage()
+        } catch (e: Exception) {
+            Log.e(TAG, "acquireLatestImage failed", e)
+            null
+        } ?: return
+        val bitmap = try {
+            image.use { imageToBitmap(it) }
+        } catch (e: Exception) {
+            Log.e(TAG, "imageToBitmap failed", e)
+            null
+        } ?: return
+
+        if (bitmap.width != screenWidth || bitmap.height != screenHeight) {
+            bitmap.recycle()
+            handleSizeMismatch()
+            return
+        }
+
+        if (singleFrameMode) {
+            if (frameDelivered) {
+                bitmap.recycle()
+                return
+            }
+            frameDelivered = true
+            imageReader?.setOnImageAvailableListener(null, null)
+            CueRuntime.onCalibrationFrame(bitmap)
+            mainHandler.post { stopSelf() }
+            return
+        }
+
+        val session = CueRuntime.requireSession()
+        if (session.isCalibrating) {
+            // Detection is paused; keep its edge state clean for when capture resumes.
+            detector.reset()
+            if (pendingCalibrationFrame) {
+                pendingCalibrationFrame = false
+                clearCalibrationTimeout()
+                CueRuntime.onCalibrationFrame(bitmap)
+            } else {
+                bitmap.recycle()
+            }
+            return
+        }
+        if (session.captureState != CaptureState.RUNNING || session.isDetectionPaused) {
+            detector.reset()
+            bitmap.recycle()
+            return
+        }
+
+        val profile = session.activeProfile
+        if (profile == null) {
+            detector.reset()
+            bitmap.recycle()
+            return
+        }
+        detector.configure(profile.detectorConfig, screenWidth, screenHeight)
+        val result = detector.detect(bitmap, SystemClock.uptimeMillis())
+        bitmap.recycle()
+
+        if (result.triggered) {
+            val target = CueRuntime.requireSession().activeProfile?.clickTarget
+            if (target == null || !target.hasValidTarget()) {
+                CueRuntime.showToast(applicationContext, "当前标定状态没有有效的点击目标")
+                return
+            }
+            val dispatched = CueRuntime.performClickAt(target.x, target.y)
+            if (!dispatched) {
+                val now = SystemClock.uptimeMillis()
+                if (now - lastNoAccessibilityToastAt > 3000) {
+                    lastNoAccessibilityToastAt = now
+                    CueRuntime.showToast(applicationContext, "无障碍服务未开启，无法模拟点击")
+                }
+            }
+        }
+    }
+
+    private fun handleSizeMismatch() {
+        if (mismatchHandled) return
+        mismatchHandled = true
+        val message = "当前授权仅捕获了单个应用，请重新授权并选择「整个屏幕」"
+        if (singleFrameMode) {
+            CueRuntime.cancelCalibrationFromOverlay(message)
+            stopSelf()
+        } else {
+            CueRuntime.showToast(applicationContext, message)
+            CueRuntime.stopCapture()
+            stopSelf()
+        }
+    }
+
+    private fun beginCalibrationFrameRequest() {
+        val session = CueRuntime.requireSession()
+        if (session.captureState != CaptureState.RUNNING || !session.isCalibrating) return
+        pendingCalibrationFrame = true
+        clearCalibrationTimeout()
+        val timeout = Runnable {
+            if (pendingCalibrationFrame) {
+                pendingCalibrationFrame = false
+                CueRuntime.cancelCalibrationFromOverlay("无法读取当前屏幕画面，请重试")
+            }
+        }
+        calibrationTimeout = timeout
+        mainHandler.postDelayed(timeout, 3000)
+    }
+
+    private fun clearCalibrationTimeout() {
+        calibrationTimeout?.let { mainHandler.removeCallbacks(it) }
+        calibrationTimeout = null
     }
 
     override fun onDestroy() {
-        configJob?.cancel()
-        virtualDisplay?.release()
-        virtualDisplay = null
-        imageReader?.setOnImageAvailableListener(null, null)
-        imageReader?.close()
-        imageReader = null
-        mediaProjection?.stop()
-        mediaProjection = null
-        mediaProjectionNonNull = null
-        
-        // Send capture stopped broadcast
-        if (!calibrationMode) {
-            sendCaptureStatusBroadcast(false)
+        destroying = true
+        clearCalibrationTimeout()
+        pendingCalibrationFrame = false
+        try {
+            imageReader?.setOnImageAvailableListener(null, null)
+        } catch (_: Exception) {
         }
-        
+        try {
+            virtualDisplay?.release()
+        } catch (_: Exception) {
+        }
+        virtualDisplay = null
+        try {
+            imageReader?.close()
+        } catch (_: Exception) {
+        }
+        imageReader = null
+        val projection = mediaProjection
+        mediaProjection = null
+        try {
+            projection?.stop()
+        } catch (_: Exception) {
+        }
+        if (!singleFrameMode) {
+            val session = runCatching { CueRuntime.requireSession() }.getOrNull()
+            if (session != null && session.captureState == CaptureState.RUNNING) {
+                session.onCaptureServiceStopped()
+            }
+        }
         super.onDestroy()
     }
 
-    override fun onBind(p0: Intent?): IBinder? = null
+    override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun imageToBitmap(image: android.media.Image): Bitmap? {
+    private fun imageToBitmap(image: Image): Bitmap? {
         return try {
             val width = image.width
             val height = image.height
             val planes = image.planes
-            if (planes.isEmpty()) {
-                Log.e(TAG, "Image has no planes")
-                return null
-            }
-
-            // Handle different image formats
-            val buffer = planes[0].buffer
-            val rowStride = planes[0].rowStride
-            val pixelStride = planes[0].pixelStride
-
+            if (planes.isEmpty()) return null
+            val plane = planes[0]
+            val buffer = plane.buffer
+            val rowStride = plane.rowStride
+            val pixelStride = plane.pixelStride
             buffer.rewind()
             val bytes = ByteArray(buffer.remaining())
             buffer.get(bytes)
-
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             val pixels = IntArray(width * height)
-
-            // RGBA_8888 or FLEX_RGBA_8888 format
             if (pixelStride == 4) {
                 for (y in 0 until height) {
                     val rowOffset = y * rowStride
@@ -312,14 +391,12 @@ class CaptureService : Service() {
                             val a = bytes[offset + 3].toInt() and 0xFF
                             val r = bytes[offset + 2].toInt() and 0xFF
                             val g = bytes[offset + 1].toInt() and 0xFF
-                            val b = bytes[offset + 0].toInt() and 0xFF
+                            val b = bytes[offset].toInt() and 0xFF
                             pixels[y * width + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
                         }
                     }
                 }
             } else {
-                // Fallback for other pixel strides
-                Log.w(TAG, "Unexpected pixelStride: $pixelStride, using fallback")
                 for (y in 0 until height) {
                     for (x in 0 until width) {
                         val offset = y * rowStride + x * pixelStride
@@ -327,60 +404,44 @@ class CaptureService : Service() {
                             val a = bytes[offset + 3].toInt() and 0xFF
                             val r = bytes[offset + 2].toInt() and 0xFF
                             val g = bytes[offset + 1].toInt() and 0xFF
-                            val b = bytes[offset + 0].toInt() and 0xFF
+                            val b = bytes[offset].toInt() and 0xFF
                             pixels[y * width + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
                         }
                     }
                 }
             }
-
             bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
             bitmap
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to convert image to bitmap", e)
+            Log.e(TAG, "imageToBitmap error", e)
             null
         }
     }
 
-    private fun sendClickBroadcast(x: Float, y: Float) {
-        val intent = Intent(ClickAccessibilityService.ACTION_DO_CLICK).apply {
-            putExtra(ClickAccessibilityService.EXTRA_CLICK_X, x)
-            putExtra(ClickAccessibilityService.EXTRA_CLICK_Y, y)
-        }
-        intent.setPackage(packageName)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)
-        } else {
-            intent.addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)
-        }
-        sendBroadcast(intent)
-    }
-
-    private fun sendCaptureStatusBroadcast(running: Boolean) {
-        val intent = Intent(if (running) ACTION_CAPTURE_STARTED else ACTION_CAPTURE_STOPPED)
-        intent.setPackage(packageName)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)
-        }
-        sendBroadcast(intent)
-        Log.d(TAG, "Sent capture status broadcast: running=$running")
-    }
-
     private fun buildNotification(): Notification {
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Cue capture service",
-                NotificationManager.IMPORTANCE_LOW
-            )
-            manager.createNotificationChannel(channel)
-        }
-        return Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("Cue running")
-            .setContentText(if (calibrationMode) "标定截图中..." else "自动点击运行中")
+        ensureChannel()
+        val stopIntent = Intent(this, CaptureService::class.java).setAction(ACTION_STOP_CAPTURE)
+        val stopPending = PendingIntent.getService(
+            this,
+            1001,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val openIntent = Intent(this, MainActivity::class.java)
+        val openPending = PendingIntent.getActivity(
+            this,
+            1002,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return Notification.Builder(this, CHANNEL_CAPTURE)
+            .setContentTitle("Cue")
+            .setContentText(if (singleFrameMode) "正在截取标定画面..." else "整屏检测中，点击可查看")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openPending)
+            .addAction(android.R.drawable.ic_media_pause, "停止捕获", stopPending)
             .build()
     }
 }

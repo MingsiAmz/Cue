@@ -15,7 +15,9 @@ data class CalibrationProfile(
     @SerializedName("detectorConfig") var detectorConfig: DetectorConfig = DetectorConfig.DEFAULT,
     @SerializedName("clickTarget") var clickTarget: ClickTarget = ClickTarget(),
     @SerializedName("createdAt") val createdAt: Long = System.currentTimeMillis(),
-    @SerializedName("updatedAt") var updatedAt: Long = System.currentTimeMillis()
+    @SerializedName("updatedAt") var updatedAt: Long = System.currentTimeMillis(),
+    @SerializedName("testBarConfig") var testBarConfig: TestBarConfig = TestBarConfig.DEFAULT,
+    @SerializedName("schemaVersion") var schemaVersion: Int = CURRENT_SCHEMA_VERSION
 ) : Parcelable {
 
     constructor(parcel: Parcel) : this(
@@ -24,7 +26,9 @@ data class CalibrationProfile(
         detectorConfig = parcel.readParcelable(DetectorConfig::class.java.classLoader) ?: DetectorConfig.DEFAULT,
         clickTarget = parcel.readParcelable(ClickTarget::class.java.classLoader) ?: ClickTarget(),
         createdAt = parcel.readLong(),
-        updatedAt = parcel.readLong()
+        updatedAt = parcel.readLong(),
+        testBarConfig = parcel.readParcelable(TestBarConfig::class.java.classLoader) ?: TestBarConfig.DEFAULT,
+        schemaVersion = parcel.readInt()
     )
 
     override fun writeToParcel(dest: Parcel, flags: Int) {
@@ -34,11 +38,15 @@ data class CalibrationProfile(
         dest.writeParcelable(clickTarget, flags)
         dest.writeLong(createdAt)
         dest.writeLong(updatedAt)
+        dest.writeParcelable(testBarConfig, flags)
+        dest.writeInt(schemaVersion)
     }
 
     override fun describeContents(): Int = 0
 
     companion object {
+        const val CURRENT_SCHEMA_VERSION = 2
+
         @Suppress("UNUSED_PARAMETER")
         val CREATOR: Parcelable.Creator<CalibrationProfile> = object : Parcelable.Creator<CalibrationProfile> {
             override fun createFromParcel(parcel: Parcel): CalibrationProfile {
@@ -51,7 +59,7 @@ data class CalibrationProfile(
         }
 
         fun createDefault(name: String = "默认配置"): CalibrationProfile {
-            return CalibrationProfile(name = name)
+            return CalibrationProfile(name = name, testBarConfig = TestBarConfig.DEFAULT)
         }
     }
 

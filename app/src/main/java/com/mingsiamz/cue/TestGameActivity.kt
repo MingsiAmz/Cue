@@ -12,9 +12,9 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatButton
 import androidx.appcompat.widget.AppCompatTextView
 import com.google.android.material.button.MaterialButton
-import com.mingsiamz.cue.config.ConfigRepository
 import com.mingsiamz.cue.config.DetectorConfig
 import com.mingsiamz.cue.config.HSVRange
+import com.mingsiamz.cue.session.CueSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -23,7 +23,7 @@ import kotlin.math.max
 
 class TestGameActivity : AppCompatActivity() {
 
-    private lateinit var configRepository: ConfigRepository
+    private var session: CueSession? = null
     private var blocks: MutableList<View> = mutableListOf()
     private var indicator: View? = null
     private var currentBlockIndex = 0
@@ -33,7 +33,10 @@ class TestGameActivity : AppCompatActivity() {
     private var blockCount = 3
     private var detectionCount = 0
     private var detectorConfig: DetectorConfig? = null
-    private var detectorConfigListener: ((DetectorConfig) -> Unit)? = null
+    private val sessionListener: (CueSession) -> Unit = { updated ->
+        detectorConfig = updated.activeProfile?.detectorConfig ?: DetectorConfig.DEFAULT
+        updateBlockColors()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,11 +44,10 @@ class TestGameActivity : AppCompatActivity() {
         setContentView(R.layout.activity_test_game)
         Log.d("TestGameActivity", "setContentView done")
 
-        configRepository = ConfigRepository(this)
-        detectorConfig = configRepository.getDetectorConfig()
-
-        detectorConfigListener = { detectorConfig = it; updateBlockColors() }
-        configRepository.observeDetectorConfig(detectorConfigListener!!)
+        CueRuntime.init(applicationContext)
+        session = CueRuntime.requireSession()
+        detectorConfig = session?.activeProfile?.detectorConfig ?: DetectorConfig.DEFAULT
+        session?.addListener(sessionListener)
 
         val btnBack = findViewById<MaterialButton>(R.id.btn_back)
         btnBack.setOnClickListener { finish() }
@@ -230,6 +232,6 @@ class TestGameActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         stopAnimation()
-        detectorConfigListener?.let { configRepository.removeDetectorConfigListener(it) }
+        session?.removeListener(sessionListener)
     }
 }

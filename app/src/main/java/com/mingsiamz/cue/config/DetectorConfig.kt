@@ -76,7 +76,8 @@ data class DetectorConfig(
     @SerializedName("roiRight") var roiRight: Int = 0,
     @SerializedName("roiBottom") var roiBottom: Int = 0,
     @SerializedName("hsvRange") var hsvRange: HSVRange = HSVRange(),
-    @SerializedName("cooldownMs") var cooldownMs: Long = 1000
+    @SerializedName("cooldownMs") var cooldownMs: Long = 1000,
+    @SerializedName("sensitivityMode") var sensitivityMode: Int = MODE_LEVEL
 ) : Parcelable {
 
     fun roi(): Rect? {
@@ -88,6 +89,9 @@ data class DetectorConfig(
     fun hasValidRoi(): Boolean = roiRight > roiLeft && roiBottom > roiTop
 
     companion object {
+        const val MODE_EDGE = 0
+        const val MODE_LEVEL = 1
+
         val DEFAULT = DetectorConfig()
 
         @Suppress("UNUSED_PARAMETER")
@@ -99,7 +103,8 @@ data class DetectorConfig(
                     roiRight = parcel.readInt(),
                     roiBottom = parcel.readInt(),
                     hsvRange = parcel.readParcelable(HSVRange::class.java.classLoader) ?: HSVRange(),
-                    cooldownMs = parcel.readLong()
+                    cooldownMs = parcel.readLong(),
+                    sensitivityMode = parcel.readInt()
                 )
             }
 
@@ -116,6 +121,7 @@ data class DetectorConfig(
         dest.writeInt(roiBottom)
         dest.writeParcelable(hsvRange, flags)
         dest.writeLong(cooldownMs)
+        dest.writeInt(sensitivityMode)
     }
 
     override fun describeContents(): Int = 0

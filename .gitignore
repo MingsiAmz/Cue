@@ -1,39 +1,71 @@
 # Gradle
 .gradle/
 build/
-*/build/
+**/build/
+.gradle_home/
+.gradle_local/
+gradle_home/
+gradle/caches/
+gradle/daemon/
+gradle/kotlin-profile/
+gradle/native/
+gradle/notifications/
+gradle/android/
+gradle/wrapper/dists/
 
-# Android
+# Kotlin
+.kotlin/
+kotlin/
+
+# Android / local SDK
 local.properties
 captures/
 *.apk
 *.aab
-*.apollo
+*.ap_
+*.dex
+*.class
+*.hprof
+.externalNativeBuild/
+.cxx/
 
-# IDE (Android Studio / IntelliJ)
+# IDE (Android Studio / IntelliJ / VS Code)
 .idea/
 *.iml
-*.hprof
+*.ipr
+*.iws
+.vscode/
+.classpath
+.project
+.settings/
 
-# Kotlin
-kotlin/
-
-# 签名/密钥（以后打包会用到，防泄露）
+# 签名/密钥（防泄露）
 *.jks
 *.keystore
+*.p12
+
+# 日志与临时文件
+*.log
+*.tmp
+*.bak
+*.swp
+*.swo
+log.txt
+hs_err_pid*.log
+replay_pid*.log
 
 # OS
 .DS_Store
 Thumbs.db
+Desktop.ini
 
+# 本地笔记、测试产物和素材（不纳入 Git）
 Cue开发设计文档.md
 GLOSSARY.md
 install-debug.bat
 NOTES.md
 TEST.md
-log.txt
 MISSION.md
 RESOURCES.md
-
 lessons/
 assets/

@@ -22,7 +22,7 @@
         <ImageView
             android:layout_width="20dp"
             android:layout_height="20dp"
-            android:src="@drawable/ic_settings"
+            android:src="@drawable/ic_list"
             android:tint="@color/primary" />
 
         <TextView
@@ -36,38 +36,6 @@
             android:textColor="@color/on_surface"
             android:textStyle="bold" />
 
-        <ImageView
-            android:id="@+id/menu_profile_arrow"
-            android:layout_width="16dp"
-            android:layout_height="16dp"
-            android:src="@drawable/ic_expand_more"
-            android:tint="@color/on_surface_variant" />
-    </LinearLayout>
-
-    <!-- Quick Profile Switcher (initially hidden) -->
-    <LinearLayout
-        android:id="@+id/menu_profile_list"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:visibility="gone"
-        android:paddingHorizontal="8dp"
-        android:paddingBottom="8dp">
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="快速切换配置"
-            android:textSize="11sp"
-            android:textColor="@color/on_surface_variant"
-            android:layout_marginBottom="4dp"
-            android:paddingHorizontal="8dp" />
-
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/menu_profile_recycler"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:nestedScrollingEnabled="false" />
     </LinearLayout>
 
     <!-- Divider -->
@@ -267,7 +235,7 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:layout_marginStart="12dp"
-                android:text="配置管理"
+                android:text="标定状态"
                 android:textSize="14sp"
                 android:textColor="@color/on_surface" />
         </LinearLayout>

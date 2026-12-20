@@ -2,107 +2,84 @@ package com.mingsiamz.cue
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import com.mingsiamz.cue.config.DetectorConfig
+import com.mingsiamz.cue.config.HSVRange
+import com.mingsiamz.cue.session.TriggerRule
+import kotlin.math.roundToInt
 
-class Detector {
+/**
+ * Android bitmap adapter around the shared TriggerRule. The ROI is stored in absolute
+ * screen coordinates; captured frames can be smaller, so coordinates are mapped into the
+ * frame before scanning.
+ */
+class Detector(
+    private var screenWidth: Int = 0,
+    private var screenHeight: Int = 0
+) {
+    private var config: DetectorConfig = DetectorConfig.DEFAULT
+    private val rule = TriggerRule()
+    private val hsv = FloatArray(3)
 
-    var roiLeft: Int = 0
-    var roiTop: Int = 0
-    var roiRight: Int = 0
-    var roiBottom: Int = 0
-
-    var hMin: Float = 0f
-    var hMax: Float = 360f
-    var sMin: Float = 0f
-    var sMax: Float = 1f
-    var vMin: Float = 0f
-    var vMax: Float = 1f
-
-    var cooldownMs: Long = 1000
-
-    private var lastTriggerTime: Long = 0
-    private var wasTriggered: Boolean = false
-
-    fun detect(bitmap: Bitmap): TriggerResult {
-        val width = bitmap.width
-        val height = bitmap.height
-
-        val left = if (roiRight > roiLeft) roiLeft else 0
-        val top = if (roiBottom > roiTop) roiTop else 0
-        val right = if (roiRight > roiLeft) roiRight else width
-        val bottom = if (roiBottom > roiTop) roiBottom else height
-
-        val cols = right - left
-        val rows = bottom - top
-        if (cols <= 0 || rows <= 0) {
-            return TriggerResult(triggered = false, cx = -1, cy = -1)
-        }
-
-        val colCounts = IntArray(cols)
-        var totalMatch = 0
-
-        for (y in top until bottom) {
-            for (x in left until right) {
-                if (colorMatch(bitmap.getPixel(x, y))) {
-                    colCounts[x - left]++
-                    totalMatch++
-                }
-            }
-        }
-
-        var bestCol = -1
-        var bestCount = -1
-        for (i in colCounts.indices) {
-            if (colCounts[i] > bestCount) {
-                bestCount = colCounts[i]
-                bestCol = i
-            }
-        }
-
-        if (bestCol < 0 || bestCount == 0) {
-            val now = System.currentTimeMillis()
-            if (now - lastTriggerTime > cooldownMs) {
-                wasTriggered = false
-            }
-            return TriggerResult(triggered = false, cx = -1, cy = -1)
-        }
-
-        var bestRow = top + rows / 2
-        for (y in top until bottom) {
-            if (colorMatch(bitmap.getPixel(left + bestCol, y))) {
-                bestRow = y
-                break
-            }
-        }
-
-        val triggered = totalMatch > 0
-        val now = System.currentTimeMillis()
-        val justTriggered = triggered && !wasTriggered && (now - lastTriggerTime > cooldownMs)
-
-        if (justTriggered) {
-            lastTriggerTime = now
-            wasTriggered = true
-        } else if (!triggered) {
-            wasTriggered = false
-        }
-
-        return TriggerResult(
-            triggered = justTriggered,
-            cx = left + bestCol,
-            cy = bestRow
-        )
-    }
-
-    private fun colorMatch(color: Int): Boolean {
-        val hsv = FloatArray(3)
-        Color.colorToHSV(color, hsv)
-        return hsv[0] >= hMin && hsv[0] <= hMax &&
-               hsv[1] >= sMin && hsv[1] <= sMax &&
-               hsv[2] >= vMin && hsv[2] <= vMax
+    fun configure(newConfig: DetectorConfig, newScreenWidth: Int, newScreenHeight: Int) {
+        val changed = config != newConfig || screenWidth != newScreenWidth || screenHeight != newScreenHeight
+        config = newConfig
+        screenWidth = newScreenWidth
+        screenHeight = newScreenHeight
+        if (changed) rule.reset()
     }
 
     fun reset() {
-        lastTriggerTime = 0
-        wasTriggered = false
+        rule.reset()
+    }
+
+    fun detect(bitmap: Bitmap, nowMs: Long): TriggerResult {
+        val rect = mappedRoi(bitmap) ?: return TriggerResult(false, -1, -1)
+        if (!hasMatch(bitmap, rect.left, rect.top, rect.right, rect.bottom, config.hsvRange)) {
+            rule.evaluate(false, nowMs, config.cooldownMs, config.sensitivityMode)
+            return TriggerResult(false, -1, -1)
+        }
+        val triggered = rule.evaluate(true, nowMs, config.cooldownMs, config.sensitivityMode)
+        val cx = (rect.left + rect.right) / 2
+        val cy = (rect.top + rect.bottom) / 2
+        return TriggerResult(triggered, cx, cy)
+    }
+
+    /**
+     * Pure "is the target color currently inside the ROI" check, independent of trigger
+     * arming/cooldown. Used by diagnostic paths and tests.
+     */
+    fun hasAnyMatch(bitmap: Bitmap): Boolean {
+        val rect = mappedRoi(bitmap) ?: return false
+        return hasMatch(bitmap, rect.left, rect.top, rect.right, rect.bottom, config.hsvRange)
+    }
+
+    private fun mappedRoi(bitmap: Bitmap): android.graphics.Rect? {
+        if (!config.hasValidRoi() || bitmap.width <= 0 || bitmap.height <= 0) return null
+        val srcW = if (screenWidth > 0) screenWidth else bitmap.width
+        val srcH = if (screenHeight > 0) screenHeight else bitmap.height
+        val sx = bitmap.width.toFloat() / srcW.toFloat()
+        val sy = bitmap.height.toFloat() / srcH.toFloat()
+        val left = (config.roiLeft * sx).roundToInt().coerceIn(0, bitmap.width)
+        val top = (config.roiTop * sy).roundToInt().coerceIn(0, bitmap.height)
+        val right = (config.roiRight * sx).roundToInt().coerceIn(0, bitmap.width)
+        val bottom = (config.roiBottom * sy).roundToInt().coerceIn(0, bitmap.height)
+        if (right <= left || bottom <= top) return null
+        return android.graphics.Rect(left, top, right, bottom)
+    }
+
+    private fun hasMatch(bitmap: Bitmap, left: Int, top: Int, right: Int, bottom: Int, range: HSVRange): Boolean {
+        val width = right - left
+        val height = bottom - top
+        if (width <= 0 || height <= 0) return false
+        val row = IntArray(width)
+        for (y in top until bottom) {
+            bitmap.getPixels(row, 0, width, left, y, width, 1)
+            for (x in 0 until width) {
+                Color.colorToHSV(row[x], hsv)
+                if (range.contains(hsv[0], hsv[1], hsv[2])) return true
+            }
+        }
+        return false
     }
 }
 
