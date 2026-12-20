@@ -4,259 +4,319 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
-import android.view.accessibility.AccessibilityManager
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.setContent
+import android.util.Log
+import android.view.View
+import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.unit.dp
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.AppCompatButton
+import androidx.appcompat.widget.AppCompatTextView
+import androidx.cardview.widget.CardView
 import androidx.core.app.NotificationManagerCompat
-import androidx.lifecycle.DefaultLifecycleObserver
-import androidx.lifecycle.LifecycleOwner
+import androidx.core.content.ContextCompat
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.snackbar.Snackbar
+import androidx.activity.result.ActivityResultLauncher
+import com.mingsiamz.cue.config.CalibrationProfileRepository
+import com.mingsiamz.cue.config.ConfigRepository
 
-class MainActivity : ComponentActivity() {
+class MainActivity : AppCompatActivity() {
+
     private lateinit var mediaProjectionManager: MediaProjectionManager
-    private var pendingStartService = false
+    private lateinit var configRepository: ConfigRepository
+    private lateinit var profileRepository: CalibrationProfileRepository
+    private lateinit var mainView: View
+    private var isCapturing = false
+    private var isFloatingBallRunning = false
 
-    private companion object {
-        const val REQUEST_MEDIA_PROJECTION = 1001
+    // Permission request launchers
+    private val notificationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        Log.d("CueMain", "Notification permission granted: $granted")
+        updateUI()
+    }
+
+    private val overlayPermissionLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        Log.d("CueMain", "Overlay permission result: ${result.resultCode}")
+        updateUI()
+    }
+
+    private val captureLauncher: ActivityResultLauncher<Intent> = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        Log.d("CueMain", "MediaProjection callback: resultCode=${result.resultCode}, data=${result.data}")
+        if (result.data != null && result.resultCode == Activity.RESULT_OK) {
+            val serviceIntent = Intent(this, CaptureService::class.java).apply {
+                putExtra(CaptureService.EXTRA_RESULT_CODE, result.resultCode)
+                putExtra(CaptureService.EXTRA_RESULT_DATA, result.data)
+            }
+            startForegroundService(serviceIntent)
+            Log.d("CueMain", "Started CaptureService foreground service")
+            updateCaptureButton(true)
+        } else {
+            Log.d("CueMain", "User did not grant MediaProjection permission")
+            updateCaptureButton(false)
+            showSnackbarWithAction("需要屏幕捕获权限才能运行", "去授权") {
+                val intent = mediaProjectionManager.createScreenCaptureIntent()
+                captureLauncher.launch(intent)
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Log.d("CueMain", "MainActivity onCreate")
+
         mediaProjectionManager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        setContent {
-            CueApp(mediaProjectionManager)
-        }
-    }
-}
+        configRepository = ConfigRepository(this)
+        profileRepository = CalibrationProfileRepository(this)
 
-@Composable
-fun CueApp(mediaProjectionManager: MediaProjectionManager) {
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var refreshKey by remember { mutableIntStateOf(0) }
-
-    DisposableEffect(lifecycleOwner) {
-        val observer = object : DefaultLifecycleObserver {
-            override fun onResume(owner: LifecycleOwner) {
-                refreshKey += 1
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
+        setupUI()
+        requestAllPermissions()
+        updateUI()
+        handleIntent(intent)
     }
 
-    val overlayEnabled = remember(refreshKey) { Settings.canDrawOverlays(context) }
-    val accessibilityEnabled = remember(refreshKey) { isAccessibilityServiceEnabled(context) }
-    val notificationEnabled = remember(refreshKey) {
-        NotificationManagerCompat.from(context).areNotificationsEnabled()
-    }
-    val batteryEnabled = remember(refreshKey) {
-        (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
-            .isIgnoringBatteryOptimizations(context.packageName)
-    }
-
-    val captureLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.data != null && result.resultCode == Activity.RESULT_OK) {
-            val serviceIntent = Intent(context, CaptureService::class.java).apply {
-                putExtra(CaptureService.EXTRA_RESULT_CODE, result.resultCode)
-                putExtra(CaptureService.EXTRA_RESULT_DATA, result.data)
-            }
-            context.startForegroundService(serviceIntent)
-        }
-    }
-
-    val glassBrush = Brush.verticalGradient(
-        colors = listOf(
-            Color(0xFFE8F5E9),
-            Color(0xFFC8E6C9),
-            Color(0xFFE8F5E9)
-        )
-    )
-
-    MaterialTheme(
-        colorScheme = lightColorScheme(
-            primary = Color(0xFF4CAF50),
-            secondary = Color(0xFF81C784),
-            background = Color(0xFFF1F8E9),
-            surface = Color(0xFFFFFFFF)
-        ),
-        content = {
-            Surface(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(brush = glassBrush)
+    private fun requestAllPermissions() {
+        // 1. Request notification permission (Android 13+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(16.dp)
-                        .verticalScroll(rememberScrollState()),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "Cue",
-                        style = MaterialTheme.typography.displaySmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "超级无敌捕获点击咕咕嘎嘎",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(24.dp))
+                notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
 
-                    PermissionCard(
-                        title = "悬浮窗权限",
-                        enabled = overlayEnabled,
-                        onSettings = {
-                            captureLauncher.launch(
-                                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
-                                    data = android.net.Uri.parse("package:${context.packageName}")
-                                }
-                            )
-                        }
-                    )
-                    PermissionCard(
-                        title = "无障碍服务",
-                        enabled = accessibilityEnabled,
-                        onSettings = {
-                            captureLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                        }
-                    )
-                    PermissionCard(
-                        title = "通知权限",
-                        enabled = notificationEnabled,
-                        onSettings = {
-                            captureLauncher.launch(
-                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                    putExtra("android.provider.extra.APP_PACKAGE", context.packageName)
-                                }
-                            )
-                        }
-                    )
-                    PermissionCard(
-                        title = "电池白名单",
-                        enabled = batteryEnabled,
-                        onSettings = {
-                            captureLauncher.launch(
-                                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                                    data = android.net.Uri.parse("package:${context.packageName}")
-                                }
-                            )
-                        }
-                    )
+        // 2. Check overlay permission (SYSTEM_ALERT_WINDOW)
+        if (!Settings.canDrawOverlays(this)) {
+            val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+                data = android.net.Uri.parse("package:$packageName")
+            }
+            overlayPermissionLauncher.launch(intent)
+        }
 
-                    Spacer(modifier = Modifier.height(24.dp))
+        // 3. Accessibility service and battery optimization are handled via PermissionBottomSheet
+        // as they require user action in Settings
+    }
 
-                    Button(
-                        onClick = {
-                            captureLauncher.launch(mediaProjectionManager.createScreenCaptureIntent())
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = Color.White
-                        )
-                    ) {
-                        Text("开始捕获")
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Button(
-                        onClick = {
-                            context.stopService(Intent(context, CaptureService::class.java))
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.outlinedButtonColors()
-                    ) {
-                        Text("停止捕获")
-                    }
+    override fun onResume() {
+        super.onResume()
+        // Re-check overlay permission when returning from settings
+        if (!Settings.canDrawOverlays(this)) {
+            // Don't auto-launch again to avoid spam, just update UI
+        }
+        updateUI()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        intent?.action?.let { action ->
+            when (action) {
+                "com.mingsiamz.cue.action.TOGGLE_FLOATING_BALL" -> {
+                    toggleFloatingBall()
                 }
             }
         }
-    )
-}
-
-@Composable
-fun PermissionCard(
-    title: String,
-    enabled: Boolean,
-    onSettings: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .background(
-                color = Color(0x99FFFFFF),      
-                shape = MaterialTheme.shapes.medium
-            )
-            .border(
-                width = 1.dp,
-                color = Color(0x66FFFFFF),     
-                shape = MaterialTheme.shapes.medium
-            )
-    ) {
-        Row(
-            modifier = Modifier
-                .padding(16.dp)
-                .clickable { onSettings() },
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = if (enabled) "已开启" else "未开启",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (enabled) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.error
-                )
-            }
-            if (!enabled) {
-                Text(
-                    text = "去设置",
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        color = MaterialTheme.colorScheme.primary
-                    ),
-                    modifier = Modifier.clickable { onSettings() }
-                )
-            }
-        }
     }
-}
 
-fun isAccessibilityServiceEnabled(context: Context): Boolean {
-    val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
-    val services = am.getEnabledAccessibilityServiceList(
-        AccessibilityServiceInfo.FEEDBACK_ALL_MASK
-    )
-    return services.any { it.id.contains("ClickAccessibilityService") }
+    private fun setupUI() {
+        Log.d("CueMain", "setupUI called")
+        mainView = layoutInflater.inflate(R.layout.activity_main, null)
+        setContentView(mainView)
+        Log.d("CueMain", "Content view set, mainView: $mainView")
+
+        // Start capture button
+        val btnStartCapture = findViewById<MaterialButton>(R.id.btn_start_capture)
+        btnStartCapture.setOnClickListener {
+            val activeProfile = profileRepository.getActiveProfile()
+            if (activeProfile == null || !activeProfile.detectorConfig.hasValidRoi()) {
+                navigateToCalibration()
+                return@setOnClickListener
+            }
+            Log.d("CueMain", "Start capture button clicked")
+            // Ensure activity is brought to front so MediaProjection dialog appears on top
+            val intent = mediaProjectionManager.createScreenCaptureIntent().apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            }
+            captureLauncher.launch(intent)
+        }
+
+        // Stop capture button
+        val btnStopCapture = findViewById<MaterialButton>(R.id.btn_stop_capture)
+        btnStopCapture.setOnClickListener {
+            stopService(Intent(this, CaptureService::class.java))
+            updateCaptureButton(false)
+        }
+
+        // Test Bar button
+        val btnTestBar = findViewById<MaterialButton>(R.id.btn_test_bar)
+        btnTestBar.setOnClickListener {
+            Log.d("CueMain", "Test Bar button clicked")
+            val intent = Intent(this, TestBarActivity::class.java)
+            startActivity(intent)
+        }
+
+        // Test scene button
+        val btnTestScene = findViewById<MaterialButton>(R.id.btn_test_scene)
+        btnTestScene.setOnClickListener {
+            Log.d("CueMain", "Test scene button clicked, starting TestGameActivity")
+            val intent = Intent(this, TestGameActivity::class.java)
+            startActivity(intent)
+        }
+
+        // Profiles button
+        val btnProfiles = findViewById<MaterialButton>(R.id.btn_profiles)
+        btnProfiles.setOnClickListener {
+            val intent = Intent(this, ProfilesActivity::class.java)
+            startActivity(intent)
+        }
+
+        // Recalibrate button
+        val btnRecalibrate = findViewById<MaterialButton>(R.id.btn_recalibrate)
+        btnRecalibrate.setOnClickListener { navigateToCalibration() }
+
+        // Permission button (bottom sheet)
+        val btnPermissions = findViewById<MaterialButton>(R.id.btn_permissions)
+        btnPermissions.setOnClickListener {
+            PermissionBottomSheet().show(supportFragmentManager, "PermissionBottomSheet")
+        }
+
+        // Go calibration button (in config status card)
+        val btnGoCalibration = findViewById<MaterialButton>(R.id.btn_go_calibration)
+        btnGoCalibration.setOnClickListener { navigateToCalibration() }
+
+        // Change profile button (in active profile card)
+        val btnChangeProfile = findViewById<MaterialButton>(R.id.btn_change_profile)
+        btnChangeProfile.setOnClickListener {
+            val intent = Intent(this, ProfilesActivity::class.java)
+            startActivity(intent)
+        }
+
+        // Floating Ball button
+        val btnFloatingBall = findViewById<MaterialButton>(R.id.btn_floating_ball)
+        btnFloatingBall.setOnClickListener { toggleFloatingBall() }
+    }
+
+    private fun updateUI() {
+        // Update active profile name
+        val activeProfile = profileRepository.getActiveProfile()
+        val tvActiveProfileName = findViewById<TextView>(R.id.tv_active_profile_name)
+        tvActiveProfileName.text = activeProfile?.name ?: "默认配置"
+
+        // Update config status
+        val config = activeProfile?.detectorConfig ?: configRepository.getDetectorConfig()
+        val configStatus = if (config.hasValidRoi() && config.hsvRange.hMax > config.hsvRange.hMin) "已配置" else "未配置"
+        val tvConfigStatus = findViewById<TextView>(R.id.tv_config_status)
+        tvConfigStatus.text = configStatus
+        tvConfigStatus.setTextColor(if (configStatus == "已配置") 0xFF4CAF50.toInt() else 0xFFEF5350.toInt())
+
+        // Update button states
+        val btnStartCapture = findViewById<MaterialButton>(R.id.btn_start_capture)
+        btnStartCapture.isEnabled = !isCapturing
+
+        val btnStopCapture = findViewById<MaterialButton>(R.id.btn_stop_capture)
+        btnStopCapture.isEnabled = isCapturing
+
+        val tvRunningStatus = findViewById<TextView>(R.id.tv_running_status)
+        tvRunningStatus.text = if (isCapturing) "🟢 捕获运行中" else "🔴 未运行"
+        tvRunningStatus.setTextColor(if (isCapturing) 0xFF4CAF50.toInt() else 0xFF9E9E9E.toInt())
+
+        // Update floating ball button
+        val btnFloatingBall = findViewById<MaterialButton>(R.id.btn_floating_ball)
+        btnFloatingBall.text = if (isFloatingBallRunning) "关闭悬浮球" else "打开悬浮球"
+        btnFloatingBall.setIconResource(if (isFloatingBallRunning) R.drawable.ic_close else R.drawable.ic_cue_logo)
+    }
+
+    private fun updatePermissionCard(cardId: Int, enabled: Boolean) {
+        val card = findViewById<MaterialCardView>(cardId)
+        val statusView = card.findViewById<TextView>(R.id.tv_permission_status)
+        val actionView = card.findViewById<TextView>(R.id.tv_permission_action)
+
+        statusView.text = if (enabled) "已开启" else "未开启"
+        statusView.setTextColor(if (enabled) 0xFF4CAF50.toInt() else 0xFFEF5350.toInt())
+        actionView.visibility = if (enabled) View.GONE else View.VISIBLE
+        card.setCardBackgroundColor(if (enabled) 0xFFE8F5E9.toInt() else 0xFFFFEBEE.toInt())
+    }
+
+    private fun updateCaptureButton(capturing: Boolean) {
+        isCapturing = capturing
+        val btnStartCapture = findViewById<MaterialButton>(R.id.btn_start_capture)
+        val btnStopCapture = findViewById<MaterialButton>(R.id.btn_stop_capture)
+        btnStartCapture.isEnabled = !capturing
+        btnStartCapture.text = if (capturing) "启动中..." else "开始捕获"
+        btnStopCapture.isEnabled = capturing
+
+        val tvRunningStatus = findViewById<TextView>(R.id.tv_running_status)
+        tvRunningStatus.text = if (capturing) "🟢 捕获运行中" else "🔴 未运行"
+        tvRunningStatus.setTextColor(if (capturing) 0xFF4CAF50.toInt() else 0xFF9E9E9E.toInt())
+    }
+
+    private fun navigateToCalibration() {
+        val intent = Intent(this, CalibrationActivity::class.java).apply {
+            putExtra("new_profile", true)
+        }
+        startActivity(intent)
+    }
+
+    private fun toggleFloatingBall() {
+        if (isFloatingBallRunning) {
+            stopService(Intent(this, FloatingBallService::class.java))
+            isFloatingBallRunning = false
+            showToast("悬浮球已关闭")
+        } else {
+            if (!Settings.canDrawOverlays(this)) {
+                showToast("请先开启悬浮窗权限")
+                val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+                    data = android.net.Uri.parse("package:$packageName")
+                }
+                startActivity(intent)
+                return
+            }
+            val intent = Intent(this, FloatingBallService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+            isFloatingBallRunning = true
+            showToast("悬浮球已启动")
+        }
+        updateUI()
+    }
+
+    private fun showSnackbar(message: String) {
+        Snackbar.make(mainView, message, Snackbar.LENGTH_LONG).show()
+    }
+
+    private fun showSnackbarWithAction(message: String, actionLabel: String, onAction: () -> Unit) {
+        Snackbar.make(mainView, message, Snackbar.LENGTH_LONG)
+            .setAction(actionLabel) { onAction() }
+            .setActionTextColor(resources.getColor(R.color.primary, null))
+            .show()
+    }
+
+    private fun showToast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    fun isAccessibilityServiceEnabled(context: Context): Boolean {
+        val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager
+        val services = am.getEnabledAccessibilityServiceList(
+            AccessibilityServiceInfo.FEEDBACK_ALL_MASK
+        )
+        for (s in services) {
+            Log.d("CueMain", "Enabled accessibility service id: ${s.id}")
+        }
+        return services.any { it.id.contains("ClickAccessibilityService") }
+    }
 }

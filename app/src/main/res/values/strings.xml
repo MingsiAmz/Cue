@@ -2,4 +2,116 @@
 <resources>
     <string name="app_name">Cue</string>
     <string name="accessibility_description">Cue 无障碍服务：用于向配置坐标发送自动点击，免 root。</string>
+
+    <!-- Main Activity -->
+    <string name="permission_overlay_title">悬浮窗权限</string>
+    <string name="permission_overlay_desc">用于显示调试覆盖层、模拟点击坐标预览</string>
+    <string name="permission_accessibility_title">无障碍服务</string>
+    <string name="permission_accessibility_desc">用于向屏幕坐标注入自动点击，免 Root 实现</string>
+    <string name="permission_projection_title">屏幕捕获</string>
+    <string name="permission_projection_desc">用于截取屏幕进行颜色检测和标定</string>
+    <string name="permission_notification_title">通知权限</string>
+    <string name="permission_notification_desc">用于前台服务通知显示</string>
+    <string name="permission_battery_title">省电策略豁免</string>
+    <string name="permission_battery_desc">防止后台服务被系统杀死</string>
+
+    <string name="btn_open_settings">去开启</string>
+    <string name="btn_granted">已开启</string>
+
+    <string name="btn_calibration">开始标定</string>
+    <string name="btn_test_game">测试场景</string>
+    <string name="btn_test_bar">测试条</string>
+    <string name="btn_profiles">标定配置</string>
+    <string name="btn_floating_ball">悬浮球</string>
+    <string name="btn_start_capture">开始捕获</string>
+    <string name="btn_stop_capture">停止捕获</string>
+
+    <string name="status_ready">就绪</string>
+    <string name="status_capturing">捕获中…</string>
+    <string name="status_error">错误</string>
+
+    <!-- Calibration -->
+    <string name="calibration_step_capture">步骤 1/4: 截取屏幕</string>
+    <string name="calibration_step_capture_desc">请授权屏幕捕获权限以截取当前屏幕</string>
+    <string name="calibration_step_roi">步骤 2/4: 选择检测区域</string>
+    <string name="calibration_step_roi_desc">在截图上拖动选择要检测的矩形区域 (ROI)</string>
+    <string name="calibration_step_hsv">步骤 3/4: 采样目标颜色</string>
+    <string name="calibration_step_hsv_desc">点击截图上的目标颜色，自动计算 HSV 范围</string>
+    <string name="calibration_step_click">步骤 4/4: 设置点击坐标</string>
+    <string name="calibration_step_click_desc">点击截图设置自动点击的相对坐标</string>
+    <string name="calibration_step_done">标定完成</string>
+    <string name="calibration_step_done_desc">检查配置无误后保存</string>
+
+    <string name="btn_back">返回</string>
+    <string name="btn_confirm">确认</string>
+    <string name="btn_retake">重新标定</string>
+    <string name="btn_save">保存并退出</string>
+    <string name="btn_save_as_profile">另存为配置</string>
+    <string name="btn_load_profile">加载配置</string>
+    <string name="btn_new_profile">新建配置</string>
+    <string name="btn_delete_profile">删除配置</string>
+    <string name="profile_name_hint">输入配置名称</string>
+    <string name="profile_name_exists">配置名称已存在</string>
+
+    <string name="hsv_info_default">点击截图采样颜色</string>
+    <string name="mask_preview_title">掩码预览 (绿色=匹配)</string>
+    <string name="roi_confirmed">已选择区域，点击确认进入下一步</string>
+
+    <!-- Test Game -->
+    <string name="test_game_title">测试场景</string>
+    <string name="test_scene_title">测试场景</string>
+    <string name="test_scene_loaded">测试场景已加载</string>
+    <string name="tap_status_default">点击方块测试检测…</string>
+    <string name="btn_add_block">增加方块</string>
+    <string name="btn_remove_block">减少方块</string>
+    <string name="btn_start_anim">开始动画</string>
+    <string name="btn_stop_anim">停止动画</string>
+    <string name="btn_simulate_detection">模拟检测</string>
+    <string name="detection_count_zero">检测次数: 0</string>
+    <string name="instructions">• 点击方块模拟触发检测\n• 增加/减少方块数量(2-7)\n• 动画模拟移动目标检测</string>
+
+    <!-- Test Bar -->
+    <string name="test_bar_title">测试条</string>
+    <string name="test_bar_loaded">测试条已加载</string>
+    <string name="bar_width">条宽度</string>
+    <string name="bar_height">条高度</string>
+    <string name="sweep_duration">扫描周期</string>
+    <string name="target_zone_start">目标区起始</string>
+    <string name="target_zone_end">目标区结束</string>
+    <string name="target_color">目标颜色</string>
+    <string name="indicator_color">指示器颜色</string>
+    <string name="btn_start_sweep">开始扫描</string>
+    <string name="btn_stop_sweep">停止扫描</string>
+    <string name="btn_reset_test">重置测试</string>
+    <string name="status_scanning">指示器扫描中…</string>
+    <string name="status_in_target">指示器在目标区内</string>
+    <string name="status_stopped">动画已停止</string>
+    <string name="detection_count">触发次数: %d</string>
+    <string name="indicator_position">指示器位置: %.1f%%</string>
+    <string name="capture_integration_enabled">已启用 CaptureService 集成 (广播点击)</string>
+    <string name="capture_integration_disabled">未启用集成 (仅本地视觉反馈)</string>
+
+    <!-- Profiles -->
+    <string name="profiles_title">标定配置管理</string>
+    <string name="profiles_empty">暂无配置，点击新建</string>
+    <string name="profile_active">当前激活</string>
+    <string name="profile_created_at">创建于: %s</string>
+    <string name="profile_updated_at">更新于: %s</string>
+    <string name="confirm_delete_profile">确定要删除此配置吗？</string>
+
+    <!-- Floating Ball -->
+    <string name="floating_ball_title">悬浮球控制</string>
+    <string name="floating_ball_start">启动捕获</string>
+    <string name="floating_ball_stop">停止捕获</string>
+    <string name="floating_ball_calibrate">标定</string>
+    <string name="floating_ball_test">测试条</string>
+    <string name="floating_ball_profiles">配置</string>
+    <string name="floating_ball_settings">设置</string>
+    <string name="floating_ball_close">关闭</string>
+
+    <!-- Test Bar Sensitivity -->
+    <string-array name="sensitivity_modes">
+        <item>边缘触发 (进区域才点击)</item>
+        <item>电平触发 (在区域内持续点击)</item>
+    </string-array>
 </resources>

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Primary - Green theme -->
+    <color name="primary">#4CAF50</color>
+    <color name="primary_container">#E8F5E9</color>
+    <color name="on_primary">#FFFFFF</color>
+    <color name="on_primary_container">#1B5E20</color>
+
+    <!-- Secondary -->
+    <color name="secondary">#81C784</color>
+    <color name="secondary_container">#C8E6C9</color>
+    <color name="on_secondary">#FFFFFF</color>
+    <color name="on_secondary_container">#1B5E20</color>
+
+    <!-- Surface -->
+    <color name="surface">#FFFFFF</color>
+    <color name="surface_variant">#F5F5F5</color>
+    <color name="on_surface">#1C1C1C</color>
+    <color name="on_surface_variant">#49454F</color>
+
+    <!-- Background -->
+    <color name="background">#F1F8E9</color>
+    <color name="on_background">#1C1C1C</color>
+
+    <!-- Error -->
+    <color name="error">#EF5350</color>
+    <color name="error_container">#FFEBEE</color>
+    <color name="on_error">#FFFFFF</color>
+    <color name="on_error_container">#B71C1C</color>
+
+    <!-- Outline -->
+    <color name="outline">#79747E</color>
+    <color name="outline_variant">#CAC4D0</color>
+
+    <!-- Success states -->
+    <color name="success">#4CAF50</color>
+    <color name="success_light">#E8F5E9</color>
+    <color name="warning">#FF9800</color>
+    <color name="warning_light">#FFF3E0</color>
+</resources>

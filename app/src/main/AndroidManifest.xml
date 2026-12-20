@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.BIND_ACCESSIBILITY_SERVICE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 悬浮球服务需要前台服务权限 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <application
         android:allowBackup="false"
@@ -29,11 +31,37 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".CalibrationActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".TestGameActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".TestBarActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".ProfilesActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- 屏幕捕获前台服务 -->
         <service
             android:name=".CaptureService"
             android:foregroundServiceType="mediaProjection"
             android:exported="false" />
+
+        <!-- 悬浮球服务：快速访问控制面板 -->
+        <service
+            android:name=".FloatingBallService"
+            android:foregroundServiceType="specialUse"
+            android:exported="true" />
 
         <!-- 无障碍服务：免 root 手势注入 -->
         <service

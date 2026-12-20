@@ -1,0 +1,543 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true"
+    android:background="@color/background">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="12dp"
+        android:gravity="center_horizontal">
+
+        <!-- Top Bar -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginBottom="12dp">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_back"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/btn_back"
+                style="@style/Widget.Material3.Button.TextButton" />
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="测试条"
+                android:textSize="18sp"
+                android:textStyle="bold"
+                android:textColor="@color/on_surface"
+                android:gravity="center" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_profile_selector"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="配置: 默认"
+                android:textSize="11sp"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                app:cornerRadius="14dp" />
+        </LinearLayout>
+
+        <!-- Test Bar Preview Card -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            app:cardCornerRadius="10dp"
+            app:cardElevation="2dp"
+            app:strokeWidth="1dp"
+            app:strokeColor="@color/outline_variant">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="12dp"
+                android:gravity="center_horizontal">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="水平测试条预览"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/on_surface"
+                    android:layout_marginBottom="8dp" />
+
+                <!-- Bar Container (FrameLayout with bar + indicator) -->
+                <LinearLayout
+                    android:id="@+id/bar_container"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:gravity="center_horizontal" />
+
+                <!-- Status Display -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="8dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@color/surface_variant"
+                    android:layout_marginHorizontal="-4dp"
+                    android:layout_marginBottom="-4dp">
+
+                    <TextView
+                        android:id="@+id/tv_status"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="🔴 动画已停止"
+                        android:textSize="13sp"
+                        android:textColor="@color/on_surface"
+                        android:gravity="center" />
+
+                    <TextView
+                        android:id="@+id/tv_detection_count"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="触发: 0"
+                        android:textSize="11sp"
+                        android:textColor="@color/on_surface_variant"
+                        android:gravity="center"
+                        android:layout_marginTop="2dp" />
+
+                    <TextView
+                        android:id="@+id/tv_indicator_position"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="位置: 0.0%"
+                        android:textSize="11sp"
+                        android:textColor="@color/on_surface_variant"
+                        android:gravity="center"
+                        android:layout_marginTop="2dp" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Integration Toggle Card -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            app:cardCornerRadius="10dp"
+            app:cardElevation="1dp"
+            app:strokeWidth="1dp"
+            app:strokeColor="@color/outline_variant">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:padding="12dp"
+                android:gravity="center_vertical">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="CaptureService 集成"
+                        android:textSize="13sp"
+                        android:textColor="@color/on_surface"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tv_integration_status"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="🔴 未启用"
+                        android:textSize="11sp"
+                        android:textColor="@color/error"
+                        android:layout_marginTop="2dp" />
+                </LinearLayout>
+
+                <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/switch_capture_integration"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Controls Card (Collapsible Sections) -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            app:cardCornerRadius="10dp"
+            app:cardElevation="1dp"
+            app:strokeWidth="1dp"
+            app:strokeColor="@color/outline_variant">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="12dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="参数设置"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/on_surface"
+                    android:layout_marginBottom="8dp" />
+
+                <!-- Bar Size Row -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginBottom="6dp">
+
+                    <TextView
+                        android:layout_width="60dp"
+                        android:layout_height="wrap_content"
+                        android:text="宽/高"
+                        android:textSize="12sp"
+                        android:textColor="@color/on_surface" />
+
+                    <com.google.android.material.slider.Slider
+                        android:id="@+id/slider_bar_width"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:valueFrom="300"
+                        android:valueTo="1200"
+                        android:value="800"
+                        android:stepSize="50" />
+
+                    <TextView
+                        android:id="@+id/tv_bar_width_value"
+                        android:layout_width="50dp"
+                        android:layout_height="wrap_content"
+                        android:text="800"
+                        android:textSize="11sp"
+                        android:textColor="@color/on_surface_variant"
+                        android:gravity="end" />
+
+                    <com.google.android.material.slider.Slider
+                        android:id="@+id/slider_bar_height"
+                        android:layout_width="80dp"
+                        android:layout_height="wrap_content"
+                        android:valueFrom="20"
+                        android:valueTo="100"
+                        android:value="40"
+                        android:stepSize="5" />
+
+                    <TextView
+                        android:id="@+id/tv_bar_height_value"
+                        android:layout_width="40dp"
+                        android:layout_height="wrap_content"
+                        android:text="40"
+                        android:textSize="11sp"
+                        android:textColor="@color/on_surface_variant"
+                        android:gravity="end" />
+                </LinearLayout>
+
+                <!-- Sweep Duration Row -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginBottom="6dp">
+
+                    <TextView
+                        android:layout_width="60dp"
+                        android:layout_height="wrap_content"
+                        android:text="周期"
+                        android:textSize="12sp"
+                        android:textColor="@color/on_surface" />
+
+                    <com.google.android.material.slider.Slider
+                        android:id="@+id/slider_sweep_duration"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:valueFrom="500"
+                        android:valueTo="5000"
+                        android:value="2000"
+                        android:stepSize="100" />
+
+                    <TextView
+                        android:id="@+id/tv_sweep_duration_value"
+                        android:layout_width="60dp"
+                        android:layout_height="wrap_content"
+                        android:text="2000ms"
+                        android:textSize="11sp"
+                        android:textColor="@color/on_surface_variant"
+                        android:gravity="end" />
+                </LinearLayout>
+
+                <!-- Target Zone Row -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginBottom="6dp">
+
+                    <TextView
+                        android:layout_width="60dp"
+                        android:layout_height="wrap_content"
+                        android:text="目标区"
+                        android:textSize="12sp"
+                        android:textColor="@color/on_surface" />
+
+                    <com.google.android.material.slider.Slider
+                        android:id="@+id/slider_target_start"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:valueFrom="0"
+                        android:valueTo="0.9"
+                        android:value="0.3"
+                        android:stepSize="0.05" />
+
+                    <TextView
+                        android:id="@+id/tv_target_start_value"
+                        android:layout_width="45dp"
+                        android:layout_height="wrap_content"
+                        android:text="30%"
+                        android:textSize="11sp"
+                        android:textColor="@color/on_surface_variant"
+                        android:gravity="end" />
+
+                    <com.google.android.material.slider.Slider
+                        android:id="@+id/slider_target_end"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:valueFrom="0.1"
+                        android:valueTo="1"
+                        android:value="0.7"
+                        android:stepSize="0.05" />
+
+                    <TextView
+                        android:id="@+id/tv_target_end_value"
+                        android:layout_width="45dp"
+                        android:layout_height="wrap_content"
+                        android:text="70%"
+                        android:textSize="11sp"
+                        android:textColor="@color/on_surface_variant"
+                        android:gravity="end" />
+                </LinearLayout>
+
+                <!-- Click Interval Row -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginBottom="6dp">
+
+                    <TextView
+                        android:layout_width="60dp"
+                        android:layout_height="wrap_content"
+                        android:text="点击间隔"
+                        android:textSize="12sp"
+                        android:textColor="@color/on_surface" />
+
+                    <com.google.android.material.slider.Slider
+                        android:id="@+id/slider_click_interval"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:valueFrom="100"
+                        android:valueTo="3000"
+                        android:value="500"
+                        android:stepSize="50" />
+
+                    <TextView
+                        android:id="@+id/tv_click_interval_value"
+                        android:layout_width="60dp"
+                        android:layout_height="wrap_content"
+                        android:text="500ms"
+                        android:textSize="11sp"
+                        android:textColor="@color/on_surface_variant"
+                        android:gravity="end" />
+                </LinearLayout>
+
+                <!-- Cooldown Row -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginBottom="6dp">
+
+                    <TextView
+                        android:layout_width="60dp"
+                        android:layout_height="wrap_content"
+                        android:text="冷却时间"
+                        android:textSize="12sp"
+                        android:textColor="@color/on_surface" />
+
+                    <com.google.android.material.slider.Slider
+                        android:id="@+id/slider_cooldown"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:valueFrom="50"
+                        android:valueTo="2000"
+                        android:value="300"
+                        android:stepSize="50" />
+
+                    <TextView
+                        android:id="@+id/tv_cooldown_value"
+                        android:layout_width="60dp"
+                        android:layout_height="wrap_content"
+                        android:text="300ms"
+                        android:textSize="11sp"
+                        android:textColor="@color/on_surface_variant"
+                        android:gravity="end" />
+                </LinearLayout>
+
+                <!-- Sensitivity Mode Row -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginBottom="6dp">
+
+                    <TextView
+                        android:layout_width="60dp"
+                        android:layout_height="wrap_content"
+                        android:text="灵敏度"
+                        android:textSize="12sp"
+                        android:textColor="@color/on_surface" />
+
+                    <androidx.appcompat.widget.AppCompatSpinner
+                        android:id="@+id/spinner_sensitivity"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:entries="@array/sensitivity_modes" />
+                </LinearLayout>
+
+                <!-- Color Buttons Row -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center"
+                    android:layout_marginTop="4dp">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_target_color"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginEnd="6dp"
+                        android:text="目标色"
+                        android:textSize="11sp"
+                        app:cornerRadius="8dp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_indicator_color"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginStart="6dp"
+                        android:text="指示器色"
+                        android:textSize="11sp"
+                        app:cornerRadius="8dp" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Action Buttons -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:gravity="center_horizontal"
+            android:layout_marginBottom="12dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center"
+                android:layout_marginBottom="6dp">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_start_anim"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="4dp"
+                    android:text="开始扫描"
+                    android:textSize="13sp"
+                    app:icon="@drawable/ic_play_arrow"
+                    app:cornerRadius="10dp"
+                    app:backgroundTint="@color/primary" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_stop_anim"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="4dp"
+                    android:text="停止扫描"
+                    android:textSize="13sp"
+                    app:icon="@drawable/ic_stop"
+                    app:cornerRadius="10dp"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    app:strokeWidth="2dp"
+                    app:strokeColor="@color/primary"
+                    android:textColor="@color/primary" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center"
+                android:layout_marginBottom="6dp">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_simulate_detection"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="4dp"
+                    android:text="模拟检测"
+                    android:textSize="13sp"
+                    app:icon="@drawable/ic_touch_app"
+                    app:cornerRadius="10dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_reset"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="4dp"
+                    android:text="重置"
+                    android:textSize="13sp"
+                    app:icon="@drawable/ic_refresh"
+                    app:cornerRadius="10dp"
+                    style="@style/Widget.Material3.Button.OutlinedButton" />
+            </LinearLayout>
+        </LinearLayout>
+
+    </LinearLayout>
+</androidx.core.widget.NestedScrollView>
